@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Швиль</title>
+<meta name="claude:search" content="Швиль: настольная игра о природе Израиля для 1–4 игроков. Игрок берёт из общего ряда шестиугольный тайл и фишку животного, строит карту и набирает очки за расстановку животных и большие области. Есть комнаты по ссылке и соло на очки. Тайлы Негева, Кармеля, Хермона, моря и полей анемонов, строгие силуэты животных, спокойный стиль туристической карты.">
+<meta name="theme-color" content="#e9ece5">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-50 -50 100 100'%3E%3Cpath d='M0-48L42-24V24L0 48L-42 24V-24Z' fill='%23dcc39a'/%3E%3Cpath d='M42-24V24L0 48L-42 24Z' fill='%23234a43'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-screen="home">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="defs"></defs></svg>
+
+<section id="home" class="screen">
+  <div class="poster">
+    <svg id="vista" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMax slice" aria-hidden="true"></svg>
+    <header><h1>Швиль</h1><p>Настольная игра о природе Израиля</p></header>
+  </div>
+  <main class="start">
+    <p class="lead">Стройте свой заповедник из пустыни, леса, снегов, моря и полей анемонов. Один или до четырёх человек, у каждого 20 ходов.</p>
+    <form id="createForm">
+      <h2>Играть с друзьями</h2>
+      <label for="myName">Ваше имя</label>
+      <input id="myName" maxlength="16" autocomplete="nickname" required>
+      <button class="main" type="submit">Создать комнату</button>
+      <p class="note" id="onlineNote" hidden></p>
+    </form>
+    <form id="joinForm">
+      <h2>Есть код комнаты</h2>
+      <label for="joinCode">Код из пяти знаков</label>
+      <input id="joinCode" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+      <button type="submit">Войти</button>
+    </form>
+    <div>
+      <h2>Соло на очки</h2>
+      <p class="note">20 ходов против шкалы результата. Интернет не нужен.</p>
+      <div class="btns"><button id="soloBtn" type="button">Начать соло</button><button id="soloGo" type="button" hidden>Продолжить</button></div>
+    </div>
+    <div id="recent" hidden><h2>Ваши комнаты</h2><div id="recentList" class="btns"></div></div>
+    <footer><button class="link" type="button" data-sheet="rules">Правила игры</button></footer>
+  </main>
+</section>
+
+<section id="lobby" class="screen">
+  <main>
+    <p class="note">Код комнаты</p>
+    <h1 id="lobbyCode"></h1>
+    <div class="btns"><button class="main" id="copyLink" type="button">Скопировать ссылку</button></div>
+    <input id="linkText" readonly aria-label="Ссылка на комнату">
+    <form id="nameForm" hidden>
+      <label for="guestName">Ваше имя</label>
+      <input id="guestName" maxlength="16" autocomplete="nickname" required>
+      <button class="main" type="submit">Войти в комнату</button>
+    </form>
+    <h2>Игроки</h2>
+    <ol id="lobbyPlayers"></ol>
+    <div id="hostBox"><h2>Как считаем очки</h2><div id="lobbyMode"></div>
+      <button class="main" id="startBtn" type="button">Начать партию</button></div>
+    <p class="note" id="lobbyNote"></p>
+    <button class="link" type="button" data-home>На главную</button>
+  </main>
+</section>
+
+<section id="game" class="screen">
+  <header class="top">
+    <button class="logo" type="button" data-home aria-label="На главную">Швиль</button>
+    <p id="status" aria-live="polite"></p>
+    <button type="button" class="cardsBtn" data-sheet="cards">Цели</button>
+    <button type="button" data-sheet="rules">Правила</button>
+  </header>
+  <nav id="chips" aria-label="Игроки"></nav>
+  <div id="stage">
+    <svg id="relief" viewBox="0 0 800 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true"></svg>
+    <svg id="board" role="group" aria-label="Карта игрока"><g id="world"></g></svg>
+    <div class="zoom"><button type="button" id="zin" aria-label="Приблизить"></button><button type="button" id="zout" aria-label="Отдалить"></button><button type="button" id="zfit" aria-label="Показать всю карту"></button></div>
+    <p id="boardNote"></p>
+  </div>
+  <div id="market" aria-label="Общий ряд"></div>
+  <div id="action"></div>
+  <aside id="side" aria-label="Карты подсчёта"></aside>
+</section>
+
+<dialog id="sheet" aria-labelledby="sheetTitle"><header><h2 id="sheetTitle"></h2><button type="button" id="sheetClose" aria-label="Закрыть"></button></header><div id="sheetBody"></div></dialog>
+<div id="toast" role="status"></div>
+
+<script src="config.js"></script>
+<script src="engine.js"></script>
+<script src="art.js"></script>
+<script src="texts.js"></script>
+<script src="net.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

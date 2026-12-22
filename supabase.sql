@@ -1,0 +1,143 @@
+-- Швиль: сервер комнат. Выполнить целиком в Supabase -> SQL Editor -> Run.
+-- Повторный запуск безопасен: данные комнат сохраняются.
+--
+-- Таблицы закрыты для клиентов. Доступ только через функции shvil_*.
+-- Сервер не знает правил игры: он хранит журнал, ставит время и место игрока
+-- по секретному ключу и создаёт зерно случайности в момент записи хода.
+
+create table if not exists public.shvil_rooms (
+  code       text primary key,
+  started    boolean not null default false,
+  created_at timestamptz not null default now(),
+  touched_at timestamptz not null default now()
+);
+
+create table if not exists public.shvil_players (
+  code  text not null references public.shvil_rooms on delete cascade,
+  seat  int  not null check (seat between 0 and 3),
+  name  text not null,
+  token text not null unique,
+  primary key (code, seat)
+);
+
+create table if not exists public.shvil_events (
+  code   text not null references public.shvil_rooms on delete cascade,
+  idx    int  not null,
+  seat   int  not null,
+  action jsonb not null,
+  seed   text not null,
+  at     timestamptz not null default clock_timestamp(),
+  primary key (code, idx)
+);
+
+alter table public.shvil_rooms   enable row level security;
+alter table public.shvil_players enable row level security;
+alter table public.shvil_events  enable row level security;
+revoke all on public.shvil_rooms, public.shvil_players, public.shvil_events from anon, authenticated;
+
+-- Внутренние помощники ---------------------------------------------------------
+
+create or replace function public.shvil_secret() returns text
+language sql volatile set search_path = '' as
+$$ select replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '') $$;
+
+create or replace function public.shvil_name(p text) returns text
+language plpgsql immutable set search_path = '' as $$
+declare n text := left(btrim(regexp_replace(coalesce(p, ''), '[[:cntrl:][:space:]]+', ' ', 'g')), 16);
+begin
+  if n = '' then raise exception 'name'; end if;
+  return n;
+end $$;
+
+create or replace function public.shvil_seat(p_code text, p_token text) returns int
+language plpgsql stable security definer set search_path = '' as $$
+declare s int;
+begin
+  select seat into s from public.shvil_players where code = p_code and token = p_token;
+  if s is null then raise exception 'token'; end if;
+  return s;
+end $$;
+
+-- Функции для страницы ---------------------------------------------------------
+
+create or replace function public.shvil_create(p_name text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  abc constant text := 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  c text; t text := public.shvil_secret(); hex text; n text := public.shvil_name(p_name);
+begin
+  delete from public.shvil_rooms where touched_at < now() - interval '60 days';
+  loop
+    hex := public.shvil_secret();
+    c := '';
+    for i in 0..4 loop
+      c := c || substr(abc, 1 + (('x' || substr(hex, 1 + i * 4, 4))::bit(16)::int % length(abc)), 1);
+    end loop;
+    insert into public.shvil_rooms (code) values (c) on conflict do nothing;
+    exit when found;
+  end loop;
+  insert into public.shvil_players values (c, 0, n, t);
+  return jsonb_build_object('code', c, 'seat', 0, 'token', t);
+end $$;
+
+create or replace function public.shvil_join(p_code text, p_name text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare r public.shvil_rooms; s int; t text := public.shvil_secret(); n text := public.shvil_name(p_name);
+begin
+  select * into r from public.shvil_rooms where code = upper(p_code) for update;
+  if r.code is null then raise exception 'room'; end if;
+  if r.started then raise exception 'started'; end if;
+  select count(*) into s from public.shvil_players where code = r.code;
+  if s > 3 then raise exception 'full'; end if;
+  insert into public.shvil_players values (r.code, s, n, t);
+  update public.shvil_rooms set touched_at = now() where code = r.code;
+  return jsonb_build_object('code', r.code, 'seat', s, 'token', t);
+end $$;
+
+-- Состояние комнаты и новые события начиная с p_since.
+create or replace function public.shvil_get(p_code text, p_since int) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object(
+    'code', r.code, 'started', r.started,
+    'now', floor(extract(epoch from clock_timestamp()) * 1000),
+    'players', (select coalesce(jsonb_agg(p.name order by p.seat), '[]') from public.shvil_players p where p.code = r.code),
+    'events', (select coalesce(jsonb_agg(jsonb_build_object(
+        'idx', e.idx, 'seat', e.seat, 'action', e.action, 'seed', e.seed,
+        'at', floor(extract(epoch from e.at) * 1000)) order by e.idx), '[]')
+      from public.shvil_events e where e.code = r.code and e.idx >= coalesce(p_since, 0)))
+  from public.shvil_rooms r where r.code = upper(p_code)
+$$;
+
+-- Записать действие. p_idx — номер, который ожидает клиент: если журнал ушёл вперёд, будет conflict.
+create or replace function public.shvil_act(p_code text, p_token text, p_idx int, p_action jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare s int := public.shvil_seat(p_code, p_token); n int; e public.shvil_events; a jsonb := p_action; players int;
+begin
+  if a is null or jsonb_typeof(a) <> 'object' or length(a::text) > 500 then raise exception 'action'; end if;
+  perform 1 from public.shvil_rooms where code = p_code for update;
+  select count(*) into n from public.shvil_events where code = p_code;
+  if n <> p_idx then raise exception 'conflict'; end if;
+  if n >= 5000 then raise exception 'limit'; end if;
+  if a ->> 't' = 'start' then
+    if s <> 0 then raise exception 'host'; end if;
+    select count(*) into players from public.shvil_players where code = p_code;
+    a := a || jsonb_build_object('players', players); -- число игроков определяет сервер
+    if players < 2 then raise exception 'alone'; end if;
+  elsif n = 0 then raise exception 'action';
+  end if;
+  insert into public.shvil_events (code, idx, seat, action, seed)
+    values (p_code, n, s, a, public.shvil_secret()) returning * into e;
+  update public.shvil_rooms set started = true, touched_at = now() where code = p_code;
+  return jsonb_build_object('idx', e.idx, 'seat', e.seat, 'action', e.action, 'seed', e.seed,
+    'at', floor(extract(epoch from e.at) * 1000));
+end $$;
+
+-- Права: снаружи доступны ровно пять функций. shvil_seat отвечает только на верный секретный ключ.
+revoke execute on function public.shvil_secret(), public.shvil_name(text), public.shvil_seat(text, text),
+  public.shvil_create(text), public.shvil_join(text, text), public.shvil_get(text, int),
+  public.shvil_act(text, text, int, jsonb) from public, anon, authenticated;
+grant execute on function public.shvil_create(text), public.shvil_join(text, text),
+  public.shvil_get(text, int), public.shvil_act(text, text, int, jsonb),
+  public.shvil_seat(text, text) to anon, authenticated;
+
+notify pgrst, 'reload schema';
