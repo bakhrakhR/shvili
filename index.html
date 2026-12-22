@@ -4,9 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Швиль</title>
-<meta name="claude:search" content="Швиль: настольная игра о природе Израиля для 1–4 игроков. Игрок берёт из общего ряда шестиугольный тайл и фишку животного, строит карту и набирает очки за расстановку животных и большие области. Есть комнаты по ссылке и соло на очки. Тайлы Негева, Кармеля, Хермона, моря и полей анемонов, строгие силуэты животных, спокойный стиль туристической карты.">
+<meta name="claude:search" content="Швиль: настольная игра о природе Израиля для 1–4 игроков. Игрок берёт из общего ряда шестиугольный тайл и фишку животного, строит карту и набирает очки за расстановку животных и большие области. Есть комнаты по ссылке и соло на очки. Тайлы Негева, Кармеля, Хермона, моря и полей анемонов, строгие силуэты животных, вид на весь стол, светлая и тёмная гамма, спокойный стиль туристической карты.">
 <meta name="theme-color" content="#e9ece5">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-50 -50 100 100'%3E%3Cpath d='M0-48L42-24V24L0 48L-42 24V-24Z' fill='%23dcc39a'/%3E%3Cpath d='M42-24V24L0 48L-42 24Z' fill='%23234a43'/%3E%3C/svg%3E">
+<script>try { const g = JSON.parse(localStorage.getItem('shvil.gamma')); if (g) document.documentElement.dataset.gamma = g; } catch { /* останется тема системы */ }</script>
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -17,6 +18,7 @@
   <div class="poster">
     <svg id="vista" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMax slice" aria-hidden="true"></svg>
     <header><h1>Швиль</h1><p>Настольная игра о природе Израиля</p></header>
+    <label class="gamma"><input type="checkbox" role="switch" aria-label="Тёмная тема" data-gamma-switch></label>
   </div>
   <main class="start">
     <p class="lead">Стройте свой заповедник из пустыни, леса, снегов, моря и полей анемонов. Один или до четырёх человек, у каждого 20 ходов.</p>
@@ -45,6 +47,7 @@
 
 <section id="lobby" class="screen">
   <main>
+    <label class="gamma"><input type="checkbox" role="switch" aria-label="Тёмная тема" data-gamma-switch></label>
     <p class="note">Код комнаты</p>
     <h1 id="lobbyCode"></h1>
     <div class="btns"><button class="main" id="copyLink" type="button">Скопировать ссылку</button></div>
@@ -67,6 +70,7 @@
   <header class="top">
     <button class="logo" type="button" data-home aria-label="На главную">Швиль</button>
     <p id="status" aria-live="polite"></p>
+    <label class="gamma"><input type="checkbox" role="switch" aria-label="Тёмная тема" data-gamma-switch></label>
     <button type="button" class="cardsBtn" data-sheet="cards">Цели</button>
     <button type="button" data-sheet="rules">Правила</button>
   </header>

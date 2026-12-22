@@ -21,9 +21,9 @@
 
   /* ---------- Ландшафты ---------- */
 
-  const TONE = { // заливка, линия
-    negev: ['#e4be7c', '#c0924d'], carmel: ['#87a966', '#5f8448'], hermon: ['#c4cedb', '#8999ad'],
-    sea: ['#4c94ae', '#85bed0'], fields: ['#cb6c59', '#e6a594'],
+  const TONE = { // заливка и линия днём, заливка и линия ночью
+    negev: ['#e4be7c', '#c0924d', '#c99f5f', '#a17a3d'], carmel: ['#87a966', '#5f8448', '#6d8f52', '#4c6e3a'], hermon: ['#c4cedb', '#8999ad', '#9eadbf', '#6d7f95'],
+    sea: ['#4c94ae', '#85bed0', '#397c97', '#69a6bb'], fields: ['#cb6c59', '#e6a594', '#b0594a', '#cf8b7b'],
   };
   const range = (a, b, step) => Array.from({ length: Math.floor((b - a) / step) + 1 }, (_, i) => a + i * step);
   const LINES = {
@@ -38,7 +38,7 @@
     // цветы среди трав
     fields: range(-46, 50, 14).map((y, i) => range(-49 + (i % 2) * 8.5, 50, 17).map(x => `<circle cx="${x}" cy="${y}" r="2.7"/><path d="M${x} ${y + 2.7}v4.6"/>`).join('')).join(''),
   };
-  const land = k => `<path fill="${TONE[k][0]}" d="M-50-56H50V56H-50Z"/><g fill="${k === 'carmel' ? TONE[k][1] : 'none'}" stroke="${k === 'carmel' ? 'none' : TONE[k][1]}" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${LINES[k]}</g>`;
+  const land = k => `<path style="fill:light-dark(${TONE[k][0]},${TONE[k][2]})" d="M-50-56H50V56H-50Z"/><g style="${k === 'carmel' ? 'stroke:none;fill' : 'fill:none;stroke'}:light-dark(${TONE[k][1]},${TONE[k][3]})" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${LINES[k]}</g>`;
 
   /* ---------- Животные ---------- */
 
@@ -161,5 +161,8 @@
     tile: id => pic(edge + cell(id, 1), '-46 -52 92 108', 'hex'),
     left: ico('M5 11a7.500 7.500 0 1 1 2 6M4.500 5v6h6'), right: ico('M19 11a7.500 7.500 0 1 0 -2 6M19.500 5v6h-6'),
     plus: ico('M12 5v14M5 12h14'), minus: ico('M5 12h14'), fit: ico('M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'), close: ico('M6 6l12 12M18 6L6 18'),
+    table: ico('M7.500 3l3.500 2v4l-3.500 2-3.500-2V5zM16.500 3L20 5v4l-3.500 2L13 9V5zM12 11.500l3.500 2v4l-3.500 2-3.500-2v-4z'),
+    sun: ico('M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8M12 3v1.800M12 19.200V21M3 12h1.800M19.200 12H21M5.600 5.600l1.300 1.300M17.100 17.100l1.300 1.300M5.600 18.400l1.300-1.300M17.100 6.900l1.300-1.300'),
+    moon: ico('M19.500 14.200A8 8 0 0 1 9.800 4.500A8 8 0 1 0 19.500 14.200Z'),
   };
 })();

@@ -20,7 +20,9 @@
   /* ---------- Состояние ---------- */
 
   let room = null;   // {local, code, token, seat, names, events, state, started, skew}
-  let view = 0;      // чью карту смотрим
+  let view = 0;      // чей парк смотрим
+  let atTable = false; // вид «весь стол»: все парки сразу
+  let toTable = false; // ход начат из этого вида, после хода туда и вернёмся
   let draft = {};    // незавершённый ход
   let fx = {};       // что оживить при ближайшей отрисовке
   let live = store.get('live', false); // считать ли очки по ходу партии
@@ -82,13 +84,15 @@
       cam.auto = true;
       if (s.moves === 0) shownOver = -1;
       if (!s.over) revealed = false;
+      if (toTable && s.last && s.last.t === 'turn' && s.last.seat === room.seat) { atTable = true; toTable = false; }
       fx = {};
       if (!first && before && before.n === s.n && s.moves > 0) {
         const old = [...before.row.tiles], oldT = [...before.row.tokens], l = s.last;
         fx.tiles = s.row.tiles.map((x, i) => x !== null && (s.solo ? !old.includes(x) : x !== old[i]));
         fx.tokens = s.row.tokens.map((x, i) => l.t === 'turn' ? (s.solo ? i < 2 : fx.tiles[i] || x !== oldT[i]) : x !== oldT[i]);
         fx.scores = E.score(before).rows.map(r => r.total);
-        if (l.t === 'turn' && l.seat === view) {
+        if (l.t === 'turn' && (atTable || l.seat === view)) {
+          fx.seat = l.seat;
           fx.gain = { k: l.put || l.at, n: E.score(s).rows[l.seat].total - fx.scores[l.seat] };
           if (l.seat !== room.seat) { fx.tile = l.at; fx.chip = l.put; }
         }
@@ -192,7 +196,7 @@
 
   function enter(data) {
     room = { local: false, code: data.code, token: data.token || null, seat: data.seat ?? -1, names: [], events: [], state: null, started: false, skew: 0 };
-    seenMoves = shownOver = -1; revealed = false; before = null; view = 0; cam.auto = true;
+    seenMoves = shownOver = -1; revealed = false; before = null; view = 0; atTable = toTable = false; cam.auto = true;
     if (room.token) remember(room);
     setHash(room.code);
   }
@@ -345,7 +349,7 @@
 
   function enterSolo(events) {
     room = { local: true, code: null, seat: 0, names: ['Вы'], events: [], state: null, skew: 0 };
-    seenMoves = shownOver = -1; revealed = false; before = null; view = 0; cam.auto = true;
+    seenMoves = shownOver = -1; revealed = false; before = null; view = 0; atTable = toTable = false; cam.auto = true;
     addEvents(events);
   }
   $('soloBtn').onclick = () => openSheet('solo');
@@ -374,28 +378,114 @@
 
   /* ---------- Поле ---------- */
 
+  const at = k => `translate(${Art.centre(...E.parse(k)).map(n => n.toFixed(1)).join(' ')})`;
+  // Тайлы одного парка. Анимация достаётся только тому парку, где что-то изменилось.
+  function tilesHtml(board, seat, wrap) {
+    const keys = Object.keys(board).sort((a, b) => E.parse(a)[1] - E.parse(b)[1]), here = (fx.seat ?? seat) === seat;
+    return keys.map(k => `<g transform="${at(k)}">${Art.edge}</g>`).join('') + keys.map((k, i) => {
+      const move = !here ? '' : (k === fx.tile ? 'drop ' : '') + (k === fx.spin ? fx.dir : '') + (k === fx.chip ? ' land-chip' : '') + (fx.deal ? ' deal' : '');
+      return wrap(k, Art.cell(board[k].id, board[k].rot, board[k].token, move), fx.deal ? `style="--i:${i}"` : '');
+    }).join('');
+  }
+  function gainHtml(seat, k) { // k — масштаб парка: на общем столе прибавка остаётся читаемой
+    if (!counting() || !fx.gain || !fx.gain.n || fx.seat !== seat) return '';
+    return `<g transform="${at(fx.gain.k)} scale(${Math.max(1, .6 / k).toFixed(2)})"><text class="gain" y="8">${fx.gain.n > 0 ? '+' : '−'}${Math.abs(fx.gain.n)}</text></g>`;
+  }
+  const bounds = cells => {
+    const xy = cells.map(k => Art.centre(...E.parse(k))), x = xy.map(p => p[0]), y = xy.map(p => p[1]);
+    return [Math.min(...x) - 48, Math.min(...y) - 54, Math.max(...x) + 48, Math.max(...y) + 54];
+  };
+
+  /* ---------- Весь стол ---------- */
+
+  const GAP = 8, PLATE = 38, SLIM = 124; // px экрана: зазор, место под плашку с именем, самый узкий парк
+  const ruler = document.createElement('canvas').getContext('2d');
+  const measure = (text, font) => { ruler.font = font; return ruler.measureText(text).width; };
+
+  // Рассадка по часовой стрелке: я внизу, следующий по ходу слева. Берём раскладку, где парки крупнее.
+  function seating(s, w, h) {
+    const me = Math.max(room.seat, 0), [a, b, c] = [1, 2, 3].map(i => (me + i) % s.n);
+    const plans = s.n === 2 ? [[[a], [me]], [[me, a]]]
+      : s.n === 3 ? [[[a, b], [me]], [[me, a, b]], [[a], [b], [me]]] : [[[a, b], [me, c]], [[me, a, b, c]], [[a], [b], [c], [me]]];
+    const size = s.players.map(p => { const [x0, y0, x1, y1] = bounds(Object.keys(p.board)); return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 }; });
+    const total = (list, f) => list.reduce((n, x) => n + f(x), 0), tall = row => Math.max(...row.map(i => size[i].h));
+    const wideAt = (i, k) => Math.max(SLIM, size[i].w * k), across = r => w - GAP * (r.length + 1);
+    const fits = (rows, k) => rows.every(r => total(r, i => wideAt(i, k)) <= across(r)) && total(rows, r => tall(r) * k + PLATE + GAP) + GAP <= h;
+    let rows = plans[0], k = .02;
+    for (const plan of plans) { // самый крупный масштаб для каждой раскладки ищем делением пополам
+      let lo = .02, hi = 1.1;
+      if (!fits(plan, lo)) continue;
+      for (let i = 0; i < 18; i++) { const m = (lo + hi) / 2; if (fits(plan, m)) lo = m; else hi = m; }
+      if (lo > k) { rows = plan; k = lo; }
+    }
+    const spareH = (h - GAP * (rows.length + 1) - total(rows, r => tall(r) * k + PLATE)) / rows.length;
+    const parks = [];
+    let y = GAP;
+    for (const r of rows) {
+      const high = tall(r) * k + PLATE + spareH, spareW = (across(r) - total(r, i => wideAt(i, k))) / r.length;
+      let x = GAP;
+      for (const i of r) {
+        const wide = wideAt(i, k) + spareW;
+        parks.push({ seat: i, x, y, w: wide, h: high, k, ox: x + wide / 2 - size[i].x * k, oy: y + PLATE + (high - PLATE) / 2 - size[i].y * k });
+        x += wide + GAP;
+      }
+      y += high + GAP;
+    }
+    return parks;
+  }
+  function plateHtml(s, sc, p) {
+    const f = '"Alegreya Sans", "Gill Sans", Calibri, sans-serif', turn = !s.over && p.seat === s.turn, pl = s.players[p.seat];
+    const star = String(pl.drops), pts = counting() ? String(sc.rows[p.seat].total) : '';
+    const starW = measure(star, '500 16px ' + f), ptsW = pts ? measure(pts, '500 19px Alegreya, serif') + 10 : 0;
+    const rest = 10 + (turn ? 13 : 0) + 9 + 18 + starW + ptsW + 11, fits = t => measure(t, '500 17px ' + f) + rest <= p.w - 8;
+    let label = p.seat === room.seat ? 'Вы' : name(p.seat);
+    if (!fits(label)) { while (label.length > 1 && !fits(label + '…')) label = label.slice(0, -1); label += '…'; }
+    const nameW = measure(label, '500 17px ' + f), w = nameW + rest;
+    let x = 10 + (turn ? 13 : 0);
+    let html = `<rect width="${w.toFixed(1)}" height="28" rx="14"/>` + (turn ? '<circle class="dot" cx="14" cy="14" r="4"/>' : '') + `<text x="${x}" y="19.500">${esc(label)}</text>`;
+    x += nameW + 9;
+    if (pts) { html += `<text class="pn" x="${x.toFixed(1)}" y="20">${pts}</text>`; x += ptsW; }
+    html += `<use href="#star" transform="translate(${(x + 7).toFixed(1)} 13.500) scale(.66)"/><text class="ps" x="${(x + 18).toFixed(1)}" y="19.500">${star}</text>`;
+    return `<g class="plate ${turn ? 'turn' : ''} ${pl.out ? 'out' : ''}" transform="translate(${(p.x + (p.w - w) / 2).toFixed(1)} ${(p.y + 7).toFixed(1)})">${html}</g>`;
+  }
+  function renderTable() {
+    const s = S(), box = $('stage').getBoundingClientRect(), sc = E.score(s);
+    if (!box.width) return;
+    $('world').innerHTML = seating(s, box.width, box.height).map(p => {
+      const pl = s.players[p.seat], last = s.last && s.last.t === 'turn' && s.last.seat === p.seat ? s.last.at : null;
+      return `<g class="park ${!s.over && p.seat === s.turn ? 'turn' : ''} ${pl.out ? 'out' : ''}" data-park="${p.seat}" role="button" tabindex="0" aria-label="Открыть парк: ${esc(p.seat === room.seat ? 'ваш' : name(p.seat))}">` +
+        `<rect class="mat" x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" width="${p.w.toFixed(1)}" height="${p.h.toFixed(1)}" rx="16"/>` +
+        `<g transform="translate(${p.ox.toFixed(1)} ${p.oy.toFixed(1)}) scale(${p.k.toFixed(4)})">${tilesHtml(pl.board, p.seat, (k, inner, extra) => `<g transform="${at(k)}" ${extra}>${inner}</g>`)}` +
+        `${last ? `<path class="last" transform="${at(last)}" d="${Art.HEX}"/>` : ''}${gainHtml(p.seat, p.k)}</g>${plateHtml(s, sc, p)}</g>`;
+    }).join('');
+    $('boardNote').textContent = '';
+    if (cam.auto) fit(); else place();
+  }
+  function look(seat) { // seat — чей парк открыть, null — весь стол
+    atTable = seat === null; toTable = false;
+    view = atTable ? Math.max(room.seat, 0) : seat;
+    cam.auto = true;
+    if ($('sheet').open) $('sheet').close();
+    render();
+  }
+
   function renderBoard() {
+    if (atTable) return renderTable();
     const s = S(), own = view === room.seat && myTurn(), p = s.players[view];
     const board = own ? draftBoard().board : p.board;
-    const at = k => `translate(${Art.centre(...E.parse(k)).map(n => n.toFixed(1)).join(' ')})`;
-    const keys = Object.keys(board).sort((a, b) => E.parse(a)[1] - E.parse(b)[1]);
     const last = s.last && s.last.t === 'turn' && s.last.seat === view && !(own && draft.at) ? s.last.at : null;
     const g = (cls, k, inner, extra = '') => `<g class="${cls}" transform="${at(k)}" data-k="${k}" ${extra}>${inner}</g>`;
     const press = label => `role="button" tabindex="0" aria-label="${label}"`;
     const place = own && draft.step === 'place', tokens = own && draft.step === 'token', open = tokens ? spots() : [];
     let html = place ? E.frontier(p.board).filter(k => k !== draft.at).map(k => g('slot', k, `<path d="${Art.hex(4)}"/>`, press('Место ' + k))).join('') : '';
-    html += keys.map(k => `<g transform="${at(k)}">${Art.edge}</g>`).join('');
-    html += keys.map((k, i) => {
-      const cls = own && k === draft.at ? 'ghost' : '';
-      const move = (k === fx.tile ? 'drop ' : '') + (k === fx.spin ? fx.dir : '') + (k === fx.chip ? ' land-chip' : '') + (fx.deal ? ' deal' : '');
-      return g(cls, k, Art.cell(board[k].id, board[k].rot, board[k].token, move) + (tokens && !open.includes(k) ? `<path class="veil ${board[k].token === null ? '' : 'light'}" d="${Art.hex(0, 5)}"/>` : ''), fx.deal ? `style="--i:${i}"` : '');
-    }).join('');
+    html += tilesHtml(board, view, (k, inner, extra) => g(own && k === draft.at ? 'ghost' : '', k, inner +
+      (tokens && !open.includes(k) ? `<path class="veil ${board[k].token === null ? '' : 'light'}" d="${Art.hex(0, 5)}"/>` : ''), extra));
     if (last) html += `<path class="last" transform="${at(last)}" d="${Art.HEX}"/>`;
     if (place && draft.at) html += `<path class="pick" transform="${at(draft.at)}" d="${Art.HEX}"/>`;
     if (tokens) html += open.map(k => g('spot' + (k === draft.put ? ' on' : ''), k, `<path d="${Art.HEX}"/>`, press('Тайл ' + k))).join('');
-    if (counting() && fx.gain && fx.gain.n && board[fx.gain.k]) html += `<g transform="${at(fx.gain.k)}"><text class="gain" y="8">${fx.gain.n > 0 ? '+' : '−'}${Math.abs(fx.gain.n)}</text></g>`;
+    html += gainHtml(view, 1);
     $('world').innerHTML = html;
-    $('boardNote').textContent = s.solo ? 'Стопка: ' + s.left : view === room.seat ? '' : 'Карта: ' + name(view);
+    $('boardNote').textContent = s.solo ? 'Стопка: ' + s.left : view === room.seat ? 'Ваш парк' : 'Парк: ' + name(view);
     if (cam.auto) fit(true); else place();
   }
   function spots() { // куда встанет выбранная фишка
@@ -411,21 +501,20 @@
     $('world').style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.k})`;
   };
   function fit(smooth = false) {
+    if (atTable) { cam.x = cam.y = 0; cam.k = 1; return place(smooth); } // раскладка стола уже в пикселях экрана
     const box = $('stage').getBoundingClientRect(), b = S().players[view].board;
     if (!box.width) return;
     const own = view === room.seat && myTurn();
     const cells = Object.keys(b);
     if (own && draft.step === 'place') cells.push(...E.frontier(b)); else if (own && draft.at) cells.push(draft.at);
-    const xy = cells.map(k => Art.centre(...E.parse(k)));
-    const x0 = Math.min(...xy.map(p => p[0])) - 48, x1 = Math.max(...xy.map(p => p[0])) + 48;
-    const y0 = Math.min(...xy.map(p => p[1])) - 54, y1 = Math.max(...xy.map(p => p[1])) + 54;
+    const [x0, y0, x1, y1] = bounds(cells);
     cam.k = Math.min(box.width / (x1 - x0), box.height / (y1 - y0), 1.5);
     cam.x = box.width / 2 - cam.k * (x0 + x1) / 2;
     cam.y = box.height / 2 - cam.k * (y0 + y1) / 2;
     place(smooth && !fx.deal);
   }
   function zoom(f, px, py) {
-    const k = Math.min(3, Math.max(.25, cam.k * f)), r = k / cam.k;
+    const k = Math.min(atTable ? 6 : 3, Math.max(atTable ? .6 : .25, cam.k * f)), r = k / cam.k;
     cam.x = px - (px - cam.x) * r; cam.y = py - (py - cam.y) * r;
     cam.k = k; cam.auto = false; place();
   }
@@ -458,6 +547,8 @@
   bd.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(-e.deltaY * .0015), ...local(e)); }, { passive: false });
   const turnTile = n => { draft.rot = (draft.rot + n + 6) % 6; fx.spin = draft.at; fx.dir = n > 0 ? 'ccw' : 'cw'; render(); };
   const tap = el => {
+    const park = el.closest('[data-park]');
+    if (park) return look(+park.dataset.park);
     const g = el.closest('[data-k]');
     if (!g || !myTurn() || view !== room.seat || busy) return;
     const k = g.dataset.k, s = S();
@@ -474,7 +565,7 @@
   };
   bd.addEventListener('click', e => { if (moved <= 9) tap(e.target); });
   bd.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tap(e.target); } });
-  const stageSize = new ResizeObserver(() => { if (S() && cam.auto) fit(); });
+  const stageSize = new ResizeObserver(() => { if (!S() || !cam.auto) return; if (atTable) renderTable(); else fit(); });
   stageSize.observe($('stage'));
 
   /* ---------- Ряд ---------- */
@@ -506,7 +597,7 @@
       else if (isTile) draft.tile = i; else draft.token = i;
       draft.put = null;
       fx.pick = true;
-      if (draft.tile !== null && draft.token !== null) { draft.step = 'place'; if (view !== room.seat) { view = room.seat; cam.auto = true; } }
+      if (draft.tile !== null && draft.token !== null) { draft.step = 'place'; toTable = toTable || atTable; if (atTable || view !== room.seat) { atTable = false; view = room.seat; cam.auto = true; } }
     }
     render();
   };
@@ -538,6 +629,8 @@
     } else if (draft.step === 'wipe') {
       text = 'Отметьте фишки, которые заменить за звезду';
       b = btn('reset', 'Отмена') + btn('wipeGo', draft.marks.length ? `Заменить: ${draft.marks.length}` : 'Заменить', 'main', !draft.marks.length);
+    } else if (draft.step !== 'pick' && (atTable || view !== room.seat)) { // тайл в руке, а смотрим не на свой парк
+      text = 'Ход не закончен'; b = btn('home', 'К своему парку', 'main');
     } else if (draft.step === 'place') {
       text = !draft.at ? 'Разместите тайл на свободном месте' : 'Поверните тайл, если нужно' + (live ? `: <b>${signed(gain())}</b>` : '');
       b = btn('reset', 'Назад') + (draft.at ? btn('left', Art.left, 'turn', false, 'Повернуть влево') + btn('right', Art.right, 'turn', false, 'Повернуть вправо') + btn('toToken', 'Разместить', 'main') : btn('toToken', 'Разместить', 'main', true));
@@ -554,7 +647,8 @@
   const ACTS = {
     results: () => { revealed = true; render(); openSheet('results'); },
     drop: () => send({ t: 'drop' }),
-    reset: () => { draft = freshDraft(); render(); },
+    reset: () => { draft = freshDraft(); if (toTable) look(null); else render(); },
+    home: () => { const t = toTable || atTable; look(room.seat); toTable = t; },
     cull: () => send({ t: 'cull' }),
     free: () => { draft = { ...freshDraft(), free: true }; render(); },
     wipe: () => { draft = { ...freshDraft(), step: 'wipe' }; render(); },
@@ -582,16 +676,36 @@
     else if (b.dataset.home !== undefined) goHome();
     else if (b.dataset.room) openRoom(b.dataset.room);
     else if (b.dataset.close) askClose(b.dataset.close);
-    else if (b.dataset.seat) { view = +b.dataset.seat; cam.auto = true; if ($('sheet').open) $('sheet').close(); render(); }
+    else if (b.dataset.seat) look(+b.dataset.seat);
+    else if (b.dataset.table !== undefined) look(null);
   });
+
+  /* ---------- Светлая и тёмная гамма ---------- */
+
+  const page = document.documentElement, night = matchMedia('(prefers-color-scheme: dark)');
+  const isDark = () => (page.dataset.gamma || page.dataset.theme || (night.matches ? 'dark' : 'light')) === 'dark';
+  function syncGamma() {
+    for (const x of document.querySelectorAll('[data-gamma-switch]')) x.checked = isDark();
+    document.querySelector('meta[name=theme-color]').content = isDark() ? '#202b28' : '#f7f8f4';
+  }
+  function setGamma(dark) {
+    const apply = () => { page.dataset.gamma = dark ? 'dark' : 'light'; syncGamma(); };
+    store.set('gamma', dark ? 'dark' : 'light');
+    if (document.startViewTransition && !still.matches) document.startViewTransition(apply); else apply();
+  }
+  for (const x of document.querySelectorAll('.gamma')) x.insertAdjacentHTML('beforeend', Art.sun + Art.moon);
+  night.addEventListener('change', syncGamma); // пока выбора нет, гамма следует за системой
+  const themeWatch = new MutationObserver(syncGamma);
+  themeWatch.observe(page, { attributes: true, attributeFilter: ['data-theme'] });
+  syncGamma();
 
   /* ---------- Верх, карты, итоги ---------- */
 
   function renderBar() {
     const s = S(), sc = E.score(s), turn = Math.min(E.TURNS, s.players[s.turn].turns + 1);
-    $('status').textContent = s.over ? 'Партия завершена' : (s.solo ? 'Соло' : myTurn() ? 'Ваш ход' : 'Ходит ' + name(s.turn)) + `, ${turn} из ${E.TURNS}`;
+    $('status').innerHTML = s.over ? 'Партия завершена' : `<span>${s.solo ? 'Соло' : myTurn() ? 'Ваш ход' : 'Ходит ' + esc(name(s.turn))},</span> <span>${turn} из ${E.TURNS}</span>`;
     document.title = (myTurn() && !s.solo ? '● Ваш ход. ' : '') + 'Швиль';
-    $('chips').innerHTML = s.players.map((p, i) => `<button type="button" data-seat="${i}" class="${i === view ? 'on' : ''} ${!s.over && i === s.turn ? 'turn' : ''} ${p.out ? 'out' : ''}"><b>${esc(name(i))}</b>${counting() ? `<span class="n">${sc.rows[i].total}</span>` : ''}<span class="d" aria-label="${stars(p.drops)}">${Art.star()}${p.drops}</span></button>`).join('');
+    $('chips').innerHTML = (s.n > 1 ? `<button type="button" data-table class="tbl ${atTable ? 'on' : ''}">${Art.table}<b>Весь стол</b></button>` : '') + s.players.map((p, i) => `<button type="button" data-seat="${i}" class="${!atTable && i === view ? 'on' : ''} ${!s.over && i === s.turn ? 'turn' : ''} ${p.out ? 'out' : ''}"><b>${esc(name(i))}</b>${counting() ? `<span class="n">${sc.rows[i].total}</span>` : ''}<span class="d" aria-label="${stars(p.drops)}">${Art.star()}${p.drops}</span></button>`).join('');
     if (fx.scores && counting()) $('chips').querySelectorAll('.n').forEach((el, i) => {
       if (fx.scores[i] !== sc.rows[i].total) { el.classList.add('bump'); countTo(el, fx.scores[i], sc.rows[i].total); }
     });
@@ -636,7 +750,7 @@
       ${X.TERRAINS.map((n, i) => line(Art.land(i), n, r => r.areas[i] + (r.bonus[i] ? `<small> +${r.bonus[i]}</small>` : ''))).join('')}
       ${line(Art.star(), 'Звёзды', r => r.drops)}${line('', 'Итого', r => r.total, 'sum')}</tbody></table></div>
       <p class="note">Маленькое число у ландшафта: ${s.solo ? 'бонус за область от 7 тайлов' : 'бонус за первенство'}.</p>
-      <div class="btns">${s.solo ? '' : rows.map(r => `<button type="button" data-seat="${r.seat}">Карта: ${esc(name(r.seat))}</button>`).join('')}
+      <div class="btns">${s.solo ? '' : '<button type="button" data-table>Посмотреть весь стол</button>'}
       ${end}</div>`;
   }
 
@@ -664,6 +778,7 @@
   $('sheetClose').onclick = () => $('sheet').close();
   $('sheet').onclick = e => { if (e.target === $('sheet')) $('sheet').close(); };
   document.addEventListener('change', e => {
+    if (e.target.dataset.gammaSwitch !== undefined) return setGamma(e.target.checked);
     if (e.target.dataset.live !== undefined) {
       const box = e.target.closest('#side, #sheetBody');
       live = e.target.checked; store.set('live', live);
@@ -689,16 +804,19 @@
   for (const [id, i] of [['zin', 'plus'], ['zout', 'minus'], ['zfit', 'fit'], ['sheetClose', 'close']]) $(id).innerHTML = Art[i];
   $('relief').innerHTML = Art.contours();
   (() => { // утренние гряды: от Хермона до Негева
-    const R = [[470, 95, .4, 1.4, '#c3cbc8'], [545, 80, 2.2, 1.2, '#a3b0ab'], [622, 74, 4.1, 1, '#7d908a'], [712, 66, 5.4, .8, '#557069'], [812, 58, 1.1, .5, '#2c4b44']];
+    // последние два цвета гряды: утро и ночь
+    const R = [[470, 95, .4, 1.4, '#c3cbc8', '#3d5157'], [545, 80, 2.2, 1.2, '#a3b0ab', '#324449'], [622, 74, 4.1, 1, '#7d908a', '#27373a'], [712, 66, 5.4, .8, '#557069', '#1c2a2b'], [812, 58, 1.1, .5, '#2c4b44', '#121c1c']];
+    const rnd = E.rng('stars'), stars = Array.from({ length: 90 }, () => `<circle cx="${rnd(1600)}" cy="${rnd(520)}" r="${(1 + rnd(14) / 10).toFixed(1)}" opacity="${(.35 + rnd(60) / 100).toFixed(2)}"/>`).join('');
+    const tone = (day, dark, what = 'fill') => `style="${what}:light-dark(${day},${dark})"`;
     const last = Art.ridgeline(...R[4].slice(0, 4)).y, near = Art.ridgeline(...R[3].slice(0, 4)).y;
     const top = last(1060) + 2, trail = `M690 905C760 868 905 893 930 868S800 842 850 822S1010 ${(top + 16).toFixed(1)} 1060 ${top.toFixed(1)}`;
     const x = 930;
-    $('vista').innerHTML = `<defs><linearGradient id="dawn" x2="0" y2="1"><stop stop-color="#dfe5e1"/><stop offset=".55" stop-color="#f1e6d4"/><stop offset="1" stop-color="#eccfae"/></linearGradient></defs>
-      <path fill="url(#dawn)" d="M0 0H1600V900H0Z"/><circle class="sun" cx="800" cy="412" r="60" fill="#fbf4e4"/>` +
-      R.map(([b, a, seed, rough, c], i) => `<g class="ridge" style="--i:${i}"><path fill="${c}" d="${Art.ridgeline(b, a, seed, rough).d}"/>` +
-        (i === 3 ? `<g transform="translate(${x - 170} ${(near(x - 170) - 18).toFixed(1)}) scale(.95)" style="--g:#2c4b44;--d:#557069"><use href="#fauna-hyrax"/></g>` : '') +
+    $('vista').innerHTML = `<defs><linearGradient id="dawn" x2="0" y2="1"><stop ${tone('#dfe5e1', '#101a24', 'stop-color')}/><stop offset=".55" ${tone('#f1e6d4', '#223440', 'stop-color')}/><stop offset="1" ${tone('#eccfae', '#42575c', 'stop-color')}/></linearGradient></defs>
+      <path fill="url(#dawn)" d="M0 0H1600V900H0Z"/><g ${tone('transparent', '#ece8d8')}>${stars}</g><circle cx="800" cy="412" r="60" ${tone('#fbf4e4', '#ece6d0')}/><g ${tone('transparent', '#d9d2b9')}><circle cx="780" cy="396" r="13"/><circle cx="822" cy="424" r="17"/><circle cx="792" cy="440" r="7"/><circle cx="818" cy="386" r="6"/></g>` +
+      R.map(([b, a, seed, rough, day, dark], i) => `<g class="ridge" style="--i:${i}"><path ${tone(day, dark)} d="${Art.ridgeline(b, a, seed, rough).d}"/>` +
+        (i === 3 ? `<g transform="translate(${x - 170} ${(near(x - 170) - 18).toFixed(1)}) scale(.95)" style="--g:light-dark(#2c4b44,#0d1616);--d:light-dark(#557069,#1c2a2b)"><use href="#fauna-hyrax"/></g>` : '') +
         (i === 4 ? `<path class="trail" d="${trail}"/>` : '') + '</g>').join('') +
-      `<g class="soar"><g transform="translate(1000 425) scale(1.4)" style="--g:#3b524c;--d:#e9e2d2"><use href="#fauna-vulture"/></g></g>`;
+      `<g class="soar"><g transform="translate(1000 425) scale(1.4)" style="--g:light-dark(#3b524c,#8fa1a0);--d:light-dark(#e9e2d2,#24363f)"><use href="#fauna-vulture"/></g></g>`;
   })();
 
   function route() {
