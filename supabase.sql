@@ -132,12 +132,21 @@ begin
     'at', floor(extract(epoch from e.at) * 1000));
 end $$;
 
--- Права: снаружи доступны ровно пять функций. shvil_seat отвечает только на верный секретный ключ.
+-- Закрыть комнату: может только её создатель, вместе с ней удаляются игроки и ходы.
+create or replace function public.shvil_close(p_code text, p_token text) returns boolean
+language plpgsql security definer set search_path = '' as $$
+begin
+  if public.shvil_seat(p_code, p_token) <> 0 then raise exception 'host'; end if;
+  delete from public.shvil_rooms where code = p_code;
+  return true;
+end $$;
+
+-- Права: снаружи доступны ровно шесть функций. shvil_seat отвечает только на верный секретный ключ.
 revoke execute on function public.shvil_secret(), public.shvil_name(text), public.shvil_seat(text, text),
   public.shvil_create(text), public.shvil_join(text, text), public.shvil_get(text, int),
-  public.shvil_act(text, text, int, jsonb) from public, anon, authenticated;
+  public.shvil_act(text, text, int, jsonb), public.shvil_close(text, text) from public, anon, authenticated;
 grant execute on function public.shvil_create(text), public.shvil_join(text, text),
   public.shvil_get(text, int), public.shvil_act(text, text, int, jsonb),
-  public.shvil_seat(text, text) to anon, authenticated;
+  public.shvil_seat(text, text), public.shvil_close(text, text) to anon, authenticated;
 
 notify pgrst, 'reload schema';

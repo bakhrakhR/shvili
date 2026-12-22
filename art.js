@@ -22,8 +22,8 @@
   /* ---------- Ландшафты ---------- */
 
   const TONE = { // заливка, линия
-    negev: ['#dcc39a', '#bf9f6c'], carmel: ['#8fa07c', '#6b7f5a'], hermon: ['#cfd3d3', '#9aa3a6'],
-    sea: ['#6d93a1', '#8fb2bd'], fields: ['#bd7b6d', '#d9a497'],
+    negev: ['#e4be7c', '#c0924d'], carmel: ['#87a966', '#5f8448'], hermon: ['#c4cedb', '#8999ad'],
+    sea: ['#4c94ae', '#85bed0'], fields: ['#cb6c59', '#e6a594'],
   };
   const range = (a, b, step) => Array.from({ length: Math.floor((b - a) / step) + 1 }, (_, i) => a + i * step);
   const LINES = {
@@ -93,7 +93,9 @@
   const defs = `
     <clipPath id="hexclip"><path d="${HEX}"/></clipPath>
     ${range(0, 5, 1).map(r => `<clipPath id="half${r}"><polygon points="${half(r)}"/></clipPath>`).join('')}
-    <clipPath id="disc"><circle r="29.5"/></clipPath>
+    <clipPath id="disc"><circle r="27.6"/></clipPath>
+    <linearGradient id="rimlight" x2="0" y2="1"><stop stop-color="#fffdf6"/><stop offset="1" stop-color="#dfd6bf"/></linearGradient>
+    <linearGradient id="dome" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".24"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".26"/></linearGradient>
     ${Object.keys(TONE).map(k => `<g id="land-${k}">${land(k)}</g>`).join('')}
     ${Object.entries(FAUNA).map(([k, v]) => `<g id="fauna-${k}" class="fauna">${v}</g>`).join('')}
     <g id="star">${STAR}</g>`;
@@ -101,10 +103,13 @@
   const E = window.Engine, IVORY = '#fbf8ef';
   const at = (x, y, k) => `transform="translate(${x} ${y}) scale(${f(k)})"`;
 
-  // Фишка: сплошной цветной диск со светлым силуэтом, ободком и толщиной.
+  // Фишка: деревянный диск с толщиной, фаской и тёмной обводкой, силуэт чуть приподнят.
   const token = (a, r, x = 0, y = 0) => {
-    const n = E.ANIMALS[a], c = COLOR[n];
-    return `<g ${at(x, y, r / 32)}><circle cy="3.5" r="32" fill="#14211f" opacity=".38"/><circle r="32" fill="${IVORY}"/><circle r="29.500" fill="${c}"/><circle r="26.800" fill="none" stroke="${IVORY}" stroke-opacity=".35" stroke-width=".9"/><g clip-path="url(#disc)"><use href="#fauna-${n}" transform="scale(.8)" style="--g:${IVORY};--d:${c}"/></g></g>`;
+    const n = E.ANIMALS[a], c = COLOR[n], art = (dy, g, d) => `<use href="#fauna-${n}" transform="translate(0 ${dy}) scale(.77)" style="--g:${g};--d:${d}"/>`;
+    return `<g ${at(x, y, r / 32)}><circle cy="6.5" r="33" fill="#0d1715" opacity=".16"/><circle cy="4.6" r="32.8" fill="#0d1715" opacity=".3"/>` +
+      `<circle cy="2.8" r="32" fill="#b9ae93" stroke="#1a2724" stroke-width="1.6"/><circle r="32" fill="url(#rimlight)" stroke="#1a2724" stroke-width="1.2"/>` +
+      `<circle r="28" fill="${c}"/><circle r="28" fill="url(#dome)"/><circle r="28" fill="none" stroke="#0d1715" stroke-opacity=".45" stroke-width="1.3"/>` +
+      `<g clip-path="url(#disc)">${art(1.6, '#0d171566', 'transparent')}${art(0, IVORY, c)}</g></g>`;
   };
   // Отметка на тайле: светлый кружок с цветным силуэтом. Обратна фишке, чтобы их не путать.
   const hint = (a, r, x = 0, y = 0) => {
@@ -149,8 +154,8 @@
   const ico = (d, box = '0 0 24 24') => `<svg class="ui" viewBox="${box}" aria-hidden="true"><path d="${d}"/></svg>`;
   const pic = (inner, box, cls) => `<svg class="${cls}" viewBox="${box}" aria-hidden="true">${inner}</svg>`;
   window.Art = {
-    S, W, HEX, hex, centre, cell, token, hint, edge, defs, contours, ridgeline,
-    animal: (a, cls = 'ico') => pic(token(a, 32), '-33 -33 66 70', cls),
+    S, W, HEX, hex, color: a => COLOR[E.ANIMALS[a]], centre, cell, token, hint, edge, defs, contours, ridgeline,
+    animal: (a, cls = 'ico') => pic(token(a, 32), '-34 -34 68 74', cls),
     land: (t, cls = 'ico') => pic(`<use href="#land-${E.TERRAINS[t]}" clip-path="url(#hexclip)"/>`, '-44 -50 88 100', cls),
     star: (cls = 'ico') => pic('<use href="#star" fill="currentColor" stroke="currentColor" stroke-width="1.5"/>', '-12 -12 24 24', cls),
     tile: id => pic(edge + cell(id, 1), '-46 -52 92 108', 'hex'),

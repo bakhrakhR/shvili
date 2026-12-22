@@ -1,4 +1,4 @@
-/* Швиль — связь с Supabase. Только вызовы пяти функций shvil_*, без библиотек. */
+/* Швиль — связь с Supabase. Только вызовы шести функций shvil_*, без библиотек. */
 (function () {
   'use strict';
   const cfg = window.SHVIL_CONFIG || {};
@@ -34,6 +34,7 @@
     join: (code, name) => rpc('join', { p_code: code, p_name: name }),
     get: (code, since) => rpc('get', { p_code: code, p_since: since }),
     seat: (code, token) => rpc('seat', { p_code: code, p_token: token }),
+    close: (code, token) => rpc('close', { p_code: code, p_token: token }),
     act: (code, token, idx, action) => rpc('act', { p_code: code, p_token: token, p_idx: idx, p_action: action }),
   };
 })();
