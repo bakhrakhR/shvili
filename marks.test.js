@@ -22,21 +22,57 @@ const line = (a, n, q = 0, r = 0, t = '') => Array.from({ length: n }, (_, i) =>
 const ring = E.around('0,0');
 
 test('добавка тайлов, стартовых тайлов и фишек', () => {
-  const extra = E.TILES.slice(E.BASE_TILES);
-  eq([E.TILES.length, extra.filter(t => t.key).length, extra.filter(t => !t.key).length], [130, 15, 30]);
-  const combo = {}, animal = [0, 0, 0, 0, 0], keys = [0, 0, 0, 0, 0];
-  for (const t of extra) {
-    combo[t.terr] = (combo[t.terr] || 0) + 1;
-    t.animals.forEach(a => animal[a]++);
-    if (t.key) keys[t.animals[0]]++;
-  }
-  eq(Object.values(combo), Array(15).fill(3), 'по 3 на ландшафт и на сочетание');
-  eq(new Set(animal).size, 1, 'животные распределены поровну: ' + animal);
-  eq(keys, Array(5).fill(3));
-  const doubles = E.TILES.filter(t => !t.key).map(t => t.terr + '|' + t.animals);
-  eq(new Set(doubles).size, 90, 'двойные тайлы не повторяются');
+  const extra = E.poolOf(2).slice(E.BASE_TILES).map(E.tile), keys = extra.filter(t => t.key), doubles = extra.filter(t => !t.key);
+  eq([E.poolOf(2).length, keys.length, doubles.length], [130, 15, 30]);
+  const times = list => Object.values(list.reduce((n, x) => ({ ...n, [x]: (n[x] || 0) + 1 }), {}));
+  assert.ok(keys.every(t => t.terr.length === 3 && t.animals.length === 1), 'со звездой: три ландшафта, одно животное');
+  eq(times(keys.flatMap(t => t.animals)), Array(5).fill(3), 'каждое животное на трёх');
+  eq(times(keys.flatMap(t => t.terr)), Array(5).fill(9), 'каждый ландшафт на девяти');
+  eq(times(keys.map(t => [...t.terr].sort())).length, 10, 'встречаются все сочетания трёх ландшафтов');
+  // тайлы различны, даже если их повернуть
+  const turned = t => t.sides.map((_, r) => t.sides.map((_, i) => t.sides[(i + r) % 6]).join('')).sort()[0] + '|' + t.animals;
+  eq(new Set(extra.map(turned)).size, 45, 'одинаковых тайлов нет');
+  eq(times(doubles.map(t => t.split.join('+'))), [10, 10, 10], 'ровных 3+3, неравных 4+2 и 2+4 поровну');
+  eq(times(doubles.map(t => t.terr)), Array(10).fill(3), 'по три на пару ландшафтов');
+  eq(times(doubles.flatMap(t => t.sides)), Array(5).fill(36), 'сторон каждого ландшафта поровну');
+  eq(new Set(times(doubles.flatMap(t => t.animals))).size, 1, 'животные распределены поровну');
+  for (const t of E.TILES) { eq(t.sides.length, 6); eq([...new Set(t.sides)], t.terr); }
   eq(E.STARTERS.length, 10);
   eq(new Set(E.STARTERS.map(s => JSON.stringify(s.map(c => [c.terr, c.animals])))).size, 10);
+});
+
+const three = E.TILES.findIndex(t => t.terr.join() === '0,1,2'); // Негев, Кармель, Хермон по две стороны
+
+test('тайл с тремя ландшафтами: области, веха, звезда', () => {
+  eq([0, 1, 2, 3, 4, 5].map(d => E.sideTerrain(three, 0, d)), [0, 0, 1, 1, 2, 2]);
+  eq([0, 1, 2, 3, 4, 5].map(d => E.sideTerrain(three, 1, d)), [2, 0, 0, 1, 1, 2], 'поворот сдвигает стороны');
+  // четыре тайла Негева у стороны 0, четыре Кармеля у стороны 2, четыре Хермона у стороны 4
+  const [a, , b, , c] = ring, board = { '0,0': { id: three, rot: 0, token: null } };
+  [[a, 0, 0], [b, 1, 2], [c, 2, 4]].forEach(([k, t, d]) => {
+    const [q, r] = E.parse(k);
+    for (let i = 0; i < 4; i++) board[E.key(q * (i + 1), r * (i + 1))] = { id: keyTile(t), rot: 0, token: null };
+  });
+  eq(E.areas(board).map(g => g.length), [5, 5, 5, 0, 0], 'входит сразу в три области');
+  eq(E.markable(board, '0,0', Array(5).fill(null)), [0, 1, 2], 'можно выбрать любую из трёх вех');
+  eq(E.markable(board, '0,0', [null, 'A', null, null, null]), [0, 2]);
+  eq(E.markable({ ...board, '0,0': { id: three, rot: 3, token: null } }, '0,0', Array(5).fill(null)), [], 'повернули не той стороной: ничего не соединилось');
+  board['0,0'].token = E.tile(three).animals[0];
+  for (const t of [0, 1, 2]) eq([E.markScore(board, t, 'ABCDE'[board['0,0'].token]), E.markScore(board, t, 'F')], [1, 1], 'животное и звезда считаются для каждого из трёх');
+  eq(E.markScore(board, 3, 'F'), 0);
+});
+
+test('неравный двойной тайл соединяется четырьмя сторонами и двумя', () => {
+  const id = E.TILES.findIndex(t => t.split.join() === '4,2' && t.terr.join() === '0,1');
+  const joined = t => ring.filter((k, d) => E.areas({ '0,0': { id, rot: 0, token: null }, [k]: { id: keyTile(t), rot: 0, token: null } })[t].length === 2).length;
+  eq([joined(0), joined(1), joined(2)], [4, 2, 0]);
+});
+
+test('партия, начатая на прежней добавке, доигрывается на ней', () => {
+  const was = E.reduce(null, { seat: 0, action: { t: 'start', players: 3, mode: 'cards', add: true }, seed: 's', at: 1 });
+  const now = E.reduce(null, { seat: 0, action: { t: 'start', players: 3, mode: 'cards', add: true, set: 2 }, seed: 's', at: 1 });
+  const seen = s => [...s.pool, ...s.row.tiles, ...s.keys, ...s.sure];
+  assert.ok(seen(was).every(id => id < 130) && seen(was).length === 130);
+  assert.ok(seen(now).every(id => id < 85 || id >= 130) && seen(now).length === 130);
 });
 
 /* ---------- Новые цели ---------- */
@@ -168,7 +204,7 @@ test('прибавка I и J: очки области, первенство и 
 
 let clock = 2e12;
 const ev = (seat, action, seed) => ({ seat, action, seed: String(seed), at: clock += 1000 });
-const begin = (players, seed, extra = {}) => E.reduce(null, ev(0, { t: 'start', players, mode: 'cards', add: true, ...extra }, seed));
+const begin = (players, seed, extra = {}) => E.reduce(null, ev(0, { t: 'start', players, mode: 'cards', add: true, set: 2, ...extra }, seed));
 const chips = s => s.bag.reduce((a, b) => a + b) + s.aside.reduce((a, b) => a + b) + s.row.tokens.filter(x => x !== null).length +
   s.players.reduce((n, p) => n + p.spare.length + Object.values(p.board).filter(c => c.token !== null).length, 0);
 const free = (p, animal) => Object.keys(p.board).filter(k => E.accepts(p.board[k], animal));
@@ -178,7 +214,7 @@ function placement(s, p, id, animal, rnd, keen) { // случайное мест
   let at = f[rnd(f.length)], rot = rnd(6);
   if (keen) { // ищем место, где область дорастает до вехи или хотя бы растёт
     let best = -1;
-    for (const k of f) for (let r = 0; r < (E.tile(id).key ? 1 : 6); r++) {
+    for (const k of f) for (let r = 0; r < (E.tile(id).terr.length === 1 ? 1 : 6); r++) {
       const b = { ...p.board, [k]: { id, rot: r, token: null } };
       const v = Math.max(...E.tile(id).terr.map(t => E.region(b, k, t).length + (p.marks[t] === null ? 0 : -9)));
       if (v > best) { best = v; at = k; rot = r; }
@@ -192,7 +228,7 @@ function placement(s, p, id, animal, rnd, keen) { // случайное мест
   return { at, rot, put: spots.length && rnd(12) ? spots[rnd(spots.length)] : null, mark };
 }
 function move(s, rnd, keen) {
-  if (s.phase === 'keys') { const f = E.frontier(s.players[s.turn].board); return [s.turn, { t: 'key', i: rnd(s.keys.length), at: f[rnd(f.length)], rot: 0 }]; }
+  if (s.phase === 'keys') { const f = E.frontier(s.players[s.turn].board); return [s.turn, { t: 'key', i: rnd(s.keys.length), at: f[rnd(f.length)], rot: rnd(6) }]; }
   if (s.fast) for (let k = 0; k < s.n; k++) {
     const seat = (s.turn + k) % s.n, p = s.players[seat];
     if (!E.canSpare(s, seat) || rnd(3)) continue;
@@ -284,7 +320,7 @@ test('полные партии с дополнением на 1–6 игрок�
   for (let n = 1; n <= 6; n++) for (let g = 0; g < 30; g++) {
     const rnd = E.rng(`add${n}-${g}`), log = [], fast = g % 3 === 2, keen = g % 2 === 0;
     const push = e => { log.push(e); return e; };
-    let s = E.reduce(null, push(ev(0, { t: 'start', players: n, mode: g % 7 === 6 ? 'middle' : 'cards', add: true, fast }, `a${n}-${g}`)));
+    let s = E.reduce(null, push(ev(0, { t: 'start', players: n, mode: g % 7 === 6 ? 'middle' : 'cards', add: true, set: 2, fast }, `a${n}-${g}`)));
     let removed = 0;
     while (!s.over) {
       const [seat, a] = move(s, rnd, keen);
@@ -384,7 +420,7 @@ test('цели E–G выпадают только с дополнением', (
 });
 
 test('пропавшего можно пропустить только через три минуты и не самому', () => {
-  const s = E.reduce(null, ev(0, { t: 'start', players: 3, mode: 'cards', add: true }, 1)), next = (s.turn + 1) % 3;
+  const s = E.reduce(null, ev(0, { t: 'start', players: 3, mode: 'cards', add: true, set: 2 }, 1)), next = (s.turn + 1) % 3;
   const late = s.at + E.DROP_AFTER_MS;
   assert.equal(E.canDrop(s, next, late - 1), false);
   assert.equal(E.canDrop(s, next, late), true);

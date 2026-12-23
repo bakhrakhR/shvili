@@ -43,6 +43,8 @@
    * Набор тайлов собственный и полностью симметричный: каждое животное встречается
    * на 35 тайлах из 85, каждая пара и каждая тройка животных ровно на трёх.
    */
+  // Ландшафт хранится для каждой из шести сторон. split: сколько сторон подряд достаётся каждому ландшафту.
+  const sided = (t, split = t.terr.length === 1 ? [6] : [3, 3]) => ({ ...t, split, sides: split.flatMap((n, i) => Array(n).fill(t.terr[i])) });
   const TILES = (() => {
     const list = [];
     for (let t = 0; t < 5; t++) for (let a = 0; a < 5; a++) list.push({ terr: [t], animals: [a], key: true });
@@ -51,14 +53,26 @@
       for (const s of [0, 3, 7]) list.push({ terr, animals: pairs[(c + s) % 10], key: false });
       for (const s of [1, 4, 6]) list.push({ terr, animals: triples[(c + s) % 10], key: false });
     });
-    // Добавка: 15 ключевых и 30 двойных. Номера идут после базовых, старые партии не меняются.
+    // Добавка первых дней, без тайлов нового вида. На ней доигрывают партии, начатые до 23 декабря.
     for (let t = 0; t < 5; t++) for (const d of [0, 1, 3]) list.push({ terr: [t], animals: [(t + d) % 5], key: true });
     pairs.forEach((terr, c) => {
       list.push({ terr, animals: pairs[(c + 5) % 10], key: false });
       for (const s of [2, 8]) list.push({ terr, animals: triples[(c + s) % 10], key: false });
     });
-    return list;
+    // Добавка: 15 ключевых с тремя ландшафтами. Каждая тройка по разу, пять троек ещё раз в зеркальном порядке.
+    const threes = [...triples, ...[0, 1, 2, 3, 4].map(i => [i, (i + 2) % 5, (i + 1) % 5])];
+    threes.forEach((terr, i) => list.push({ terr, animals: [+'012340233014124'[i]], key: true, split: [2, 2, 2] }));
+    // И 30 двойных. На каждую пару ландшафтов один ровный и два неравных: 4 стороны на 2 и наоборот.
+    pairs.forEach((terr, c) => {
+      list.push({ terr, animals: pairs[(c + 5) % 10], key: false });
+      list.push({ terr, animals: triples[(c + 2) % 10], key: false, split: [4, 2] });
+      list.push({ terr, animals: triples[(c + 8) % 10], key: false, split: [2, 4] });
+    });
+    return list.map(t => sided(t, t.split));
   })();
+  const TILE_SET = 2;                                    // какой набор берут новые партии с дополнением
+  const POOLS = [[0, 85], [0, 85, 85, 130], [0, 85, 130, 175]]; // номера тайлов: база, прежняя добавка, нынешняя
+  const poolOf = set => { const p = POOLS[set], out = []; for (let i = 0; i < p.length; i += 2) for (let id = p[i]; id < p[i + 1]; id++) out.push(id); return out; };
   const BASE_TILES = 85, BASE_STARTERS = 5;
 
   // Стартовый тайл: три скреплённые клетки, все ландшафты и все животные, первая клетка ключевая.
@@ -69,21 +83,18 @@
       { terr: [m(0)], animals: [m(4)], key: true, rot: 0 },
       { terr: [m(1), m(3)], animals: [m(2), m(0), m(4)], key: false, rot: 1 },
       { terr: [m(4), m(2)], animals: [m(3), m(1)], key: false, rot: 2 },
-    ];
+    ].map(t => sided(t));
     return [
       { terr: [m(0)], animals: [m(2)], key: true, rot: 0 },
       { terr: [m(1), m(2)], animals: [m(0), m(3)], key: false, rot: 1 },
       { terr: [m(3), m(4)], animals: [m(1), m(4), m(2)], key: false, rot: 2 },
-    ];
+    ].map(t => sided(t));
   });
   const START_ID = 200;
   const tile = id => id >= START_ID ? STARTERS[((id - START_ID) / 3) | 0][(id - START_ID) % 3] : TILES[id];
 
-  // Ландшафт на стороне side с учётом поворота: первые три стороны от rot принадлежат terr[0].
-  const sideTerrain = (id, rot, side) => {
-    const t = tile(id).terr;
-    return t.length === 1 ? t[0] : t[(side - rot + 6) % 6 < 3 ? 0 : 1];
-  };
+  // Ландшафт на стороне side с учётом поворота: счёт сторон тайла начинается от rot.
+  const sideTerrain = (id, rot, side) => tile(id).sides[(side - rot + 6) % 6];
 
   /* ---------- Случайность ---------- */
 
@@ -170,12 +181,12 @@
     // впятером и вшестером тайлов хватает только с дополнением, поэтому оно включается само
     const { players: n, mode, cards } = ev.action, add = ev.action.add === true || ev.action.players > 4, fast = add && ev.action.fast === true;
     if (!Number.isInteger(n) || n < 1 || n > (add ? 6 : 4) || !MODES.includes(mode)) return null;
-    const letters = add ? ALL_LETTERS : LETTERS;
+    const letters = add ? ALL_LETTERS : LETTERS, set = !add ? 0 : ev.action.set === 2 ? 2 : 1;
     const rnd = rng(ev.seed);
     const s = {
       n, mode, solo: n === 1, cards: null, players: [],
       row: { tiles: [], tokens: [] },
-      pool: TILES.map((_, i) => i).slice(0, add ? TILES.length : BASE_TILES), sure: [],
+      pool: poolOf(set), sure: [],
       left: Math.max(n, 2) * TURNS + 3 + (add ? n : 0),
       bag: Array(5).fill(TOKENS_PER_ANIMAL + (add ? ADD_TOKENS : 0)), aside: [0, 0, 0, 0, 0],
       turn: 0, culled: false, over: false, last: null, auto: 0, at: ev.at, moves: 0,
@@ -755,7 +766,7 @@
 
   const api = {
     TERRAINS, ANIMALS, TILES, STARTERS, TURNS, DROP_AFTER_MS, DIRS, TABLES, MODES, LETTERS,
-    BASE_TILES, START_ID, FAST_TURNS, FAST_SPARE, MARK_AREA, ALL_LETTERS, MARK_LETTERS, ADD,
+    BASE_TILES, TILE_SET, poolOf, START_ID, FAST_TURNS, FAST_SPARE, MARK_AREA, ALL_LETTERS, MARK_LETTERS, ADD,
     canDrop, canSpare, markable, markScore, markBoost, region, regions,
     key, parse, around, tile, sideTerrain, frontier, accepts, tripleSlots,
     reduce, illegal, replay: events => events.reduce(reduce, null),

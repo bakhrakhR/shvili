@@ -12,6 +12,7 @@
   const points = n => `${n} ${plural(n, 'очко', 'очка', 'очков')}`;
   const stars = n => `${n} ${plural(n, 'звезда', 'звезды', 'звёзд')}`;
   const cap = s => s[0].toUpperCase() + s.slice(1);
+  const listed = (a, last) => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ` ${last} ` + a.at(-1); // «а, б и в»
 
   const store = { // хранилище браузера может отсутствовать, игра обязана работать и без него
     get(k, d) { try { return JSON.parse(localStorage.getItem('shvil.' + k)) ?? d; } catch { return d; } },
@@ -141,7 +142,8 @@
   function afterEvents() {
     const s = S();
     if (!s) return;
-    const stamp = room.events.findLastIndex(e => e.action.t === 'start') * 10000 + s.moves;
+    const begun = room.events.findLastIndex(e => e.action.t === 'start'), stamp = begun * 10000 + s.moves;
+    if (room.events[begun].action.set > E.TILE_SET) $('fresh').hidden = false; // партию начали на более новой версии игры
     // Что бы ни случилось с подсветкой и сообщениями, новое состояние стола должно появиться на экране.
     if (stamp !== seenMoves) try { changed(s, stamp); } catch (e) { setTimeout(() => { throw e; }); }
     show('game');
@@ -371,7 +373,7 @@
     const pick = l => c.add || E.LETTERS.includes(l) ? l : 'A';
     return `<fieldset class="modes ${c.add ? 'plus' : ''}" id="${id}">
       <div class="addon">
-        <label class="switch"><span><b>Дополнение «Вехи»</b>Новые цели, личные карты за большие области, до шести игроков</span><input type="checkbox" role="switch" name="${id}-add" ${c.add ? 'checked' : ''} ${many ? 'disabled' : ''}></label>
+        <label class="switch"><span><b>Дополнение «Вехи»</b>Новые цели и тайлы, личные карты за большие области, до шести игроков</span><input type="checkbox" role="switch" name="${id}-add" ${c.add ? 'checked' : ''} ${many ? 'disabled' : ''}></label>
         <p class="many" ${many ? '' : 'hidden'}>Впятером и вшестером играют только с дополнением.</p>
         <div class="more">
           <div class="vehi" aria-hidden="true">${E.TERRAINS.map((_, t) => Art.mark(t)).join('')}</div>
@@ -408,7 +410,7 @@
     const at = n => document.querySelector(`[name="${n}"]:checked`).value;
     const mode = at(id), own = X.ANIMALS.map((_, i) => at(id + '-' + i));
     const box = document.querySelector(`[name="${id}-add"]`), add = box.checked, fast = document.querySelector(`[name="${id}-fast"]`).checked;
-    const plus = add ? { add, fast } : {};
+    const plus = add ? { add, fast, set: E.TILE_SET } : {};
     store.set('mode', { mode, own, add: box.disabled ? saveMode().add : add, fast });
     if (mode === 'family' || mode === 'middle') return { t: 'start', mode, ...plus };
     return { t: 'start', mode: 'cards', ...plus, cards: mode === 'own' ? own : mode === 'A' ? Array(5).fill('A') : null };
@@ -741,7 +743,7 @@
       const a = from.tokens[i], t = id === null ? null : E.tile(id);
       const on = draft.tile === i, onT = wipe ? draft.marks.includes(i) : draft.token === i;
       const grow = x => (x ? ' big' + (fx.pick ? ' grow' : '') : chosen ? ' off' : '');
-      const label = t ? 'Тайл: ' + t.terr.map(x => X.TERRAINS[x]).join(' и ') + ', ' + t.animals.map(x => X.ANIMALS[x].one).join(', ') : '';
+      const label = t ? 'Тайл: ' + listed(t.terr.map(x => X.TERRAINS[x]), 'и') + ', ' + t.animals.map(x => X.ANIMALS[x].one).join(', ') : '';
       const lit = onT && token ? ' lit' + (tileLaid ? ' alone' + (fx.lift ? ' lift' : '') : '') : '';
       return `<div class="pair ${on && onT ? 'on' : ''}" style="--i:${i}">` +
         (t && on && tileLaid ? `<span class="t gone"><svg class="hex" viewBox="-46 -52 92 108" aria-hidden="true"><path d="${Art.hex(3)}"/></svg></span>`
@@ -819,10 +821,10 @@
     } else if (draft.step !== 'pick' && (atTable || view !== room.seat)) { // тайл в руке, а смотрим не на свой парк
       text = 'Ход не закончен'; b = btn('home', 'К своему парку', 'main');
     } else if (draft.step === 'place') {
-      const rotate = E.tile(source().tiles[draft.tile]).key ? '' // у тайла со звездой все стороны одинаковы
+      const rotate = E.tile(source().tiles[draft.tile]).terr.length === 1 ? '' // все стороны одинаковы, поворачивать нечего
         : btn('left', Art.left, 'turn', false, 'Повернуть влево') + btn('right', Art.right, 'turn', false, 'Повернуть вправо');
       const can = lands(), spin = rotate ? 'Поверните тайл, если нужно' : 'Место выбрано, его ещё можно поменять';
-      const hope = can.length ? `Здесь можно поставить веху: ${can.map(t => X.MARK_NAMES[t].toLowerCase()).join(' или ')}` : spin;
+      const hope = can.length ? `Здесь можно поставить веху: ${listed(can.map(t => X.MARK_NAMES[t].toLowerCase()), 'или')}` : spin;
       if (draft.first) { // животное уже на поле, тайл завершает ход
         text = !draft.at ? 'Теперь разместите тайл на свободном месте' : live && !can.length ? `Весь ход: <b>${signed(gain())}</b>` : hope;
         b = btn('toAnimal', 'Назад') + (draft.at ? rotate + (can.length ? btn('laid', 'Разместить', 'main') : btn('go', 'Завершить ход', 'main')) : '');
@@ -833,7 +835,7 @@
     } else if (draft.step === 'mark') {
       const can = lands(), m = draft.mark;
       text = m ? `${X.MARK_NAMES[m.t]}, карта «${X.mark(m.t, m.c)[0]}»` + (live ? `: <b>${signed(gain())}</b>` : '')
-        : can.length > 1 ? 'Две области доросли до вехи, поставить можно одну' : `Область ${X.LAND[can[0]][0]} доросла до вехи`;
+        : can.length > 1 ? `${can.length === 2 ? 'Две' : 'Три'} области доросли до вехи, поставить можно одну` : `Область ${X.LAND[can[0]][0]} доросла до вехи`;
       b = btn('back', 'Назад') + (m ? btn('choose', 'Другая') + btn('go', 'Завершить ход', 'main') : btn('noMark', 'Без вехи') + btn('choose', 'Выбрать карту', 'main'));
     } else {
       const a = X.ANIMALS[source().tokens[draft.token]], free = spots().length;

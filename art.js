@@ -9,7 +9,8 @@
   const V = [[0, -S], [W, -S / 2], [W, S / 2], [0, S], [-W, S / 2], [-W, -S / 2]];
   const f = n => +n.toFixed(2);
   const pts = a => a.map(p => p.map(f).join(',')).join(' ');
-  const half = r => pts([2, 1, 0, -1].map(i => V[(i - r + 12) % 6].map(n => n * 1.1)));
+  // Часть тайла: n сторон подряд, начиная со стороны r. Середина нужна, когда часть не половина.
+  const part = (r, n) => pts([...range(0, n, 1).map(i => V[(2 - i - r + 12) % 6].map(x => x * 1.1)), [0, 0]]);
   const centre = (q, r) => [2 * W * (q + r / 2), 1.5 * S * r];
   // Шестиугольник с мягкими углами, inset — отступ внутрь.
   const hex = (inset = 0, round = 6) => {
@@ -109,7 +110,7 @@
   const STAR = `<path stroke-linejoin="round" d="M${range(0, 9, 1).map(i => { const a = (i * 36 - 90) * Math.PI / 180, r = i % 2 ? 5.2 : 11; return `${f(Math.cos(a) * r)} ${f(Math.sin(a) * r + .8)}`; }).join('L')}Z"/>`;
   const defs = `
     <clipPath id="hexclip"><path d="${HEX}"/></clipPath>
-    ${range(0, 5, 1).map(r => `<clipPath id="half${r}"><polygon points="${half(r)}"/></clipPath>`).join('')}
+    ${[2, 3, 4].flatMap(n => range(0, 5, 1).map(r => `<clipPath id="part${n}${r}"><polygon points="${part(r, n)}"/></clipPath>`)).join('')}
     <clipPath id="disc"><circle r="27.6"/></clipPath>
     <linearGradient id="rimlight" x2="0" y2="1"><stop stop-color="#fffdf6"/><stop offset="1" stop-color="#dfd6bf"/></linearGradient>
     <linearGradient id="dome" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".24"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".26"/></linearGradient>
@@ -149,10 +150,10 @@
   // Клетка: ландшафты по повороту, сверху отметки животных или поставленная фишка.
   function cell(id, rot, placed = null, fx = '', veha) {
     const t = E.tile(id), n = t.animals.length;
+    const from = t.split.map((_, i) => (rot + t.split.slice(0, i).reduce((a, b) => a + b, 0)) % 6); // с какой стороны начинается каждая часть
     const parts = t.terr.length === 1 ? `<use href="#land-${E.TERRAINS[t.terr[0]]}"/>`
-      : t.terr.map((x, i) => `<use href="#land-${E.TERRAINS[x]}" clip-path="url(#half${(rot + i * 3) % 6})"/>`).join('');
-    const a = V[(8 - rot) % 6], b = V[(11 - rot) % 6];
-    const seam = t.terr.length === 1 ? '' : `<path class="seam" d="M${a.map(f).join(' ')}L${b.map(f).join(' ')}"/>`;
+      : t.terr.map((x, i) => `<use href="#land-${E.TERRAINS[x]}" clip-path="url(#part${t.split[i]}${from[i]})"/>`).join('');
+    const seam = t.terr.length === 1 ? '' : `<path class="seam" d="${from.map(r => 'M0 0L' + V[(8 - r) % 6].map(f).join(' ')).join('')}"/>`;
     const spots = n === 1 ? [[0, t.key ? -4 : 0]] : n === 2 ? [[-15, 0], [15, 0]] : [[0, -16], [-15.500, 11], [15.500, 11]];
     const top = veha !== undefined ? `<g class="chip">${mark(veha, 31, 0, -1)}</g>`
       : placed !== null ? `<g class="chip">${token(placed, 31, 0, -1)}</g>`
