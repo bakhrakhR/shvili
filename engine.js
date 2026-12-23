@@ -19,6 +19,7 @@
   const ROW = 4;
   const DROP_AFTER_MS = 3 * 60 * 1000;
   const SOLO_AREA = 7;
+  const TURTLE_D_MIN = 3; // самая короткая цепочка, которую засчитывает черепаха D (лосось D)
 
   // Стороны клетки по порядку: В, СВ, СЗ, З, ЮЗ, ЮВ. Напротив стороны i лежит i+3.
   const DIRS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
@@ -422,7 +423,7 @@
       if (card === 'A') total += step(T.turtleA, g.length);
       else if (card === 'B') total += step(T.turtleB, g.length);
       else if (card === 'C') total += step(T.turtleC, g.length);
-      else {
+      else if (g.length >= TURTLE_D_MIN) {
         const guests = new Set(g.flatMap(around).filter(k => board[k] && board[k].token !== null && board[k].token !== TURTLE));
         total += g.length + guests.size;
       }

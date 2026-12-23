@@ -33,7 +33,7 @@
 
   const S = () => room && room.state;
   const myTurn = () => !!S() && !S().over && room.seat === S().turn;
-  const freshDraft = () => ({ step: 'pick', tile: null, token: null, at: null, rot: 0, put: null, free: false, marks: [] });
+  const freshDraft = () => ({ step: 'pick', tile: null, token: null, at: null, rot: 0, put: null, free: false, first: false, marks: [] }); // first: сначала животное, потом тайл
   const name = seat => room.local ? 'Вы' : room.names[seat] || 'Игрок ' + (seat + 1);
 
   let toastTimer = 0;
@@ -276,16 +276,35 @@
   }
 
   const MODES = [
-    ['A', 'Первая партия', 'Набор карт A, самый простой.'],
-    ['random', 'Случайные карты', 'Каждый раз новые условия.'],
-    ['own', 'Свой набор', 'Выберите карту каждому животному.'],
+    ['A', 'Первая партия', 'Набор целей A, самый простой.'],
+    ['random', 'Случайные цели', 'Каждый раз новые условия.'],
+    ['own', 'Свой набор', 'Выберите цель каждому животному.'],
     ['middle', 'Промежуточный', 'Одна таблица для всех животных.'],
     ['family', 'Семейный', 'Проще всего, подойдёт детям.'],
   ];
+  // Описание одной цели: что считать, пример на рисунке, таблица очков.
+  const goalHtml = ([, text, rows, ex]) => `<div class="how"><p>${text}</p>${mini(ex)}</div>${table(rows)}`;
+  function setHtml(mode) { // цели готового набора
+    if (mode === 'random') return '<p class="note">Каждому животному выпадет одна из четырёх целей. Какими они бывают, можно посмотреть в «Своём наборе».</p>';
+    if (X.FLAT[mode]) return `<article class="flat"><h3>${X.FLAT[mode][0]}</h3><p>${X.FLAT[mode][1]}</p>${table(X.FLAT[mode][2])}</article>`;
+    return X.ANIMALS.map((a, i) => `<article>${Art.animal(i)}<h3>${a.title}: ${X.CARDS[i].A[0].toLowerCase()}</h3>${goalHtml(X.CARDS[i].A)}</article>`).join('');
+  }
   function modeForm(id) {
-    const c = store.get('mode', { mode: 'A', own: ['A', 'A', 'A', 'A', 'A'] });
+    const c = store.get('mode', { mode: 'A', own: ['A', 'A', 'A', 'A', 'A'] }), own = c.mode === 'own';
     return `<fieldset class="modes" id="${id}">${MODES.map(([v, t, d]) => `<label><input type="radio" name="${id}" value="${v}" ${c.mode === v ? 'checked' : ''}><span><b>${t}</b>${d}</span></label>`).join('')}
-      <div class="own" ${c.mode === 'own' ? '' : 'hidden'}>${X.ANIMALS.map((a, i) => `<div>${Art.animal(i)}<span>${a.title}</span>${E.LETTERS.map(l => `<label title="${X.CARDS[i][l][0]}"><input type="radio" name="${id}-${i}" value="${l}" ${c.own[i] === l ? 'checked' : ''}><i>${l}</i></label>`).join('')}</div>`).join('')}</div></fieldset>`;
+      <div class="set" ${own ? 'hidden' : ''} aria-live="polite">${own ? '' : setHtml(c.mode)}</div>
+      <div class="own" ${own ? '' : 'hidden'}>${X.ANIMALS.map((a, i) => `<article>${Art.animal(i)}<h3>${a.title}</h3>
+        <div class="opts" role="radiogroup" aria-label="${a.title}: цель">${E.LETTERS.map(l => `<label><input type="radio" name="${id}-${i}" value="${l}" ${c.own[i] === l ? 'checked' : ''}><i>${X.CARDS[i][l][0]}</i></label>`).join('')}</div>
+        <div class="goal" aria-live="polite">${goalHtml(X.CARDS[i][c.own[i]])}</div></article>`).join('')}</div>
+      <p class="note">В любой партии считаются ещё и самые большие области пяти ландшафтов.</p></fieldset>`;
+  }
+  function changeMode(form, input) {
+    if (input.name === form.id) {
+      const own = input.value === 'own', set = form.querySelector('.set');
+      form.querySelector('.own').hidden = !own;
+      set.hidden = own;
+      if (!own) set.innerHTML = setHtml(input.value);
+    } else input.closest('article').querySelector('.goal').innerHTML = goalHtml(X.CARDS[+input.name.split('-')[1]][input.value]);
   }
   function readMode(id) {
     const at = n => document.querySelector(`[name="${n}"]:checked`).value;
@@ -571,19 +590,21 @@
   /* ---------- Ряд ---------- */
 
   function renderMarket() {
-    const s = S(), active = myTurn() && !busy, wipe = draft.step === 'wipe';
-    const canPick = active && draft.step !== 'token';
+    const s = S(), active = myTurn() && !busy, wipe = draft.step === 'wipe', token = draft.step === 'token';
+    const chosen = active && (draft.step === 'place' || token); // пара выбрана
+    const tileLaid = token && !draft.first, chipLaid = draft.put && (token || draft.first); // что уже ушло из ряда на поле
+    const canPick = active && !token && !chipLaid;
     $('market').className = active ? 'active' : '';
     $('market').innerHTML = s.row.tiles.map((id, i) => {
       const a = s.row.tokens[i], t = id === null ? null : E.tile(id);
       const on = draft.tile === i, onT = wipe ? draft.marks.includes(i) : draft.token === i;
-      const chosen = active && (draft.step === 'place' || draft.step === 'token'), laid = draft.step === 'token'; // пара выбрана; тайл уже на поле
       const grow = x => (x ? ' big' + (fx.pick ? ' grow' : '') : chosen ? ' off' : '');
       const label = t ? 'Тайл: ' + t.terr.map(x => X.TERRAINS[x]).join(' и ') + ', ' + t.animals.map(x => X.ANIMALS[x].one).join(', ') : '';
+      const lit = onT && token ? ' lit' + (tileLaid ? ' alone' + (fx.lift ? ' lift' : '') : '') : '';
       return `<div class="pair ${on && onT ? 'on' : ''}" style="--i:${i}">` +
-        (t && on && laid ? `<span class="t gone"><svg class="hex" viewBox="-46 -52 92 108" aria-hidden="true"><path d="${Art.hex(3)}"/></svg></span>`
+        (t && on && tileLaid ? `<span class="t gone"><svg class="hex" viewBox="-46 -52 92 108" aria-hidden="true"><path d="${Art.hex(3)}"/></svg></span>`
           : t ? `<button type="button" class="t ${on ? 'on' : ''}${grow(on && chosen)} ${fx.tiles && fx.tiles[i] ? 'fresh' : ''}" data-tile="${i}" ${canPick && !wipe ? '' : 'disabled'} aria-label="${label}">${Art.tile(id)}</button>` : '<span class="t"></span>') +
-        (a === null || (onT && laid && draft.put) ? '' : `<button type="button" style="--c:${Art.color(a)}" class="f ${onT ? 'on' : ''}${grow(onT && chosen)}${onT && laid ? ' alone' + (fx.lift ? ' lift' : '') : ''} ${fx.tokens && fx.tokens[i] ? 'fresh' : ''}" data-token="${i}" ${canPick ? '' : 'disabled'} aria-label="Фишка: ${X.ANIMALS[a].one}">${Art.animal(a)}</button>`) + '</div>';
+        (a === null || (onT && chipLaid) ? '' : `<button type="button" style="--c:${Art.color(a)}" class="f ${onT ? 'on' : ''}${grow(onT && chosen)}${lit} ${fx.tokens && fx.tokens[i] ? 'fresh' : ''}" data-token="${i}" ${canPick ? '' : 'disabled'} aria-label="Фишка: ${X.ANIMALS[a].one}">${Art.animal(a)}</button>`) + '</div>';
     }).join('');
   }
   $('market').onclick = e => {
@@ -595,7 +616,7 @@
     } else {
       if (!draft.free) draft.tile = draft.token = i;
       else if (isTile) draft.tile = i; else draft.token = i;
-      draft.put = null;
+      draft.put = null; draft.first = false;
       fx.pick = true;
       if (draft.tile !== null && draft.token !== null) { draft.step = 'place'; toTable = toTable || atTable; if (atTable || view !== room.seat) { atTable = false; view = room.seat; cam.auto = true; } }
     }
@@ -632,15 +653,26 @@
     } else if (draft.step !== 'pick' && (atTable || view !== room.seat)) { // тайл в руке, а смотрим не на свой парк
       text = 'Ход не закончен'; b = btn('home', 'К своему парку', 'main');
     } else if (draft.step === 'place') {
-      text = !draft.at ? 'Разместите тайл на свободном месте' : 'Поверните тайл, если нужно' + (live ? `: <b>${signed(gain())}</b>` : '');
-      b = btn('reset', 'Назад') + (draft.at ? btn('left', Art.left, 'turn', false, 'Повернуть влево') + btn('right', Art.right, 'turn', false, 'Повернуть вправо') + btn('toToken', 'Разместить', 'main') : btn('toToken', 'Разместить', 'main', true));
+      const rotate = btn('left', Art.left, 'turn', false, 'Повернуть влево') + btn('right', Art.right, 'turn', false, 'Повернуть вправо');
+      if (draft.first) { // животное уже на поле, тайл завершает ход
+        text = !draft.at ? 'Теперь разместите тайл на свободном месте' : live ? `Весь ход: <b>${signed(gain())}</b>` : 'Поверните тайл, если нужно';
+        b = btn('toAnimal', 'Назад') + (draft.at ? rotate + btn('go', 'Завершить ход', 'main') : '');
+      } else {
+        text = !draft.at ? 'Разместите тайл на свободном месте' : 'Поверните тайл, если нужно' + (live ? `: <b>${signed(gain())}</b>` : '');
+        b = btn('reset', 'Назад') + (draft.at ? rotate + btn('toToken', 'Разместить', 'main') : spots().length ? btn('toAnimal', 'Сначала животное') : '');
+      }
     } else {
       const a = X.ANIMALS[s.row.tokens[draft.token]], free = spots().length;
-      text = !free ? `Для ${a.acc} нет места, фишка уйдёт в мешок` : !draft.put ? `Разместите ${a.acc} на обведённом тайле` : live ? `Весь ход: <b>${signed(gain())}</b>` : 'Проверьте и завершите ход';
-      b = btn('back', 'Назад') + (draft.put || !free ? btn('go', 'Завершить ход', 'main') : btn('go', 'Без фишки'));
+      if (draft.first) {
+        text = !draft.put ? `Разместите ${a.acc} на обведённом тайле` : live ? `Животное: <b>${signed(gain())}</b>` : 'Место выбрано, его ещё можно поменять';
+        b = btn('back', 'Назад') + (draft.put ? btn('toTile', 'Разместить', 'main') : '');
+      } else {
+        text = !free ? `Для ${a.acc} нет места, фишка уйдёт в мешок` : !draft.put ? `Разместите ${a.acc} на обведённом тайле` : live ? `Весь ход: <b>${signed(gain())}</b>` : 'Проверьте и завершите ход';
+        b = btn('back', 'Назад') + (draft.put || !free ? btn('go', 'Завершить ход', 'main') : btn('go', 'Без фишки'));
+      }
     }
-    const now = { pick: 0, wipe: 0, place: 1, token: 2 }[draft.step];
-    const steps = s.over || !myTurn() ? '' : `<ol class="steps">${['Пара', 'Тайл', 'Животное'].map((t, i) =>
+    const now = { pick: 0, wipe: 0, place: draft.first ? 2 : 1, token: draft.first ? 1 : 2 }[draft.step];
+    const steps = s.over || !myTurn() ? '' : `<ol class="steps">${['Пара', ...(draft.first ? ['Животное', 'Тайл'] : ['Тайл', 'Животное'])].map((t, i) =>
       `<li class="${i < now ? 'done' : i === now ? 'now' : ''}" ${i === now ? 'aria-current="step"' : ''}>${i + 1}. ${t}</li>`).join('')}</ol>`;
     $('action').innerHTML = `${steps}<p>${text}</p><div class="btns">${b}</div>`;
   }
@@ -656,7 +688,9 @@
     left: () => turnTile(1),
     right: () => turnTile(-1),
     toToken: () => { draft.step = 'token'; draft.put = null; fx.lift = true; render(); },
-    back: () => { draft.step = 'place'; draft.put = null; fx.pick = true; render(); },
+    back: () => { draft.step = 'place'; draft.put = null; draft.first = false; fx.pick = true; render(); },
+    toAnimal: () => { draft.step = 'token'; draft.first = true; draft.at = null; fx.pick = true; render(); },
+    toTile: () => { draft.step = 'place'; fx.pick = true; render(); },
     go: () => send({ t: 'turn', tile: draft.tile, token: draft.token, at: draft.at, rot: draft.rot, put: draft.put }),
     again: () => { $('sheet').close(); if (room.local) openSheet('solo'); else openSheet('again'); },
     againGo: () => { $('sheet').close(); send(readMode('am')); },
@@ -725,7 +759,7 @@
     const extra = s.solo ? 'Область от 7 тайлов даёт ещё 2.' : s.mode === 'family' ? '' : s.players.filter(p => !p.out).length === 2
       ? 'Больше, чем у соперника: ещё 2, при равенстве по 1.' : 'Первое место даёт ещё 3, второе 1.';
     const own = s.mode === 'cards'
-      ? s.cards.map((l, a) => { const [title, text, rows, ex] = X.CARDS[a][l]; return `<article>${Art.animal(a)}<h3>${X.ANIMALS[a].title}: ${title.toLowerCase()}</h3>${out(row.animals[a])}<div class="how"><p>${text}</p>${mini(ex)}</div>${table(rows)}</article>`; }).join('')
+      ? s.cards.map((l, a) => { const card = X.CARDS[a][l]; return `<article>${Art.animal(a)}<h3>${X.ANIMALS[a].title}: ${card[0].toLowerCase()}</h3>${out(row.animals[a])}${goalHtml(card)}</article>`; }).join('')
       : `<article class="flat"><h3>${X.FLAT[s.mode][0]}</h3>${out(row.animals.reduce((a, b) => a + b, 0))}<p>${X.FLAT[s.mode][1]}</p>${table(X.FLAT[s.mode][2])}${on ? `<ul class="pts">${row.animals.map((n, a) => `<li>${Art.animal(a)}<b>${n}</b></li>`).join('')}</ul>` : ''}</article>`;
     const lands = `<article class="flat"><h3>Самые большие области</h3>${out([...row.areas, ...row.bonus].reduce((a, b) => a + b, 0))}<p>По каждому ландшафту: 1 очко за тайл самой большой области. ${extra}</p><ul class="pts">${row.areas.map((n, t) => `<li>${Art.land(t)}${on ? `<b>${n}${row.bonus[t] ? '+' + row.bonus[t] : ''}</b>` : `<span>${X.TERRAINS[t]}</span>`}</li>`).join('')}</ul></article>`;
     const sw = `<label class="switch"><span>Считать очки по ходу игры</span><input type="checkbox" role="switch" data-live ${live ? 'checked' : ''}></label>`;
@@ -758,14 +792,14 @@
     cards: () => ['Цели', cardsHtml()],
     rules: () => ['Правила', X.RULES + (room && room.token ? `<h3>Другое устройство</h3><p>Чтобы продолжить свою партию на другом телефоне или компьютере, откройте там личную ссылку.</p><div class="btns">${btn('device', 'Скопировать личную ссылку')}</div>` : '')],
     results: () => ['Итоги', resultsHtml()],
-    solo: () => ['Соло', modeForm('sm') + `<div class="btns">${btn('soloGo', 'Начать', 'main')}</div>` + (store.get('solo', null) ? '<p class="note">Сохранённая соло-партия будет заменена новой.</p>' : '')],
+    solo: () => ['Соло', (store.get('solo', null) ? '<p class="note">Сохранённая соло-партия будет заменена новой.</p>' : '') + modeForm('sm') + `<div class="startbar">${btn('soloGo', 'Начать', 'main')}</div>`],
     close: () => {
       const r = store.get('rooms', {})[closing] || {}, host = r.seat === 0;
       return [host ? `Закрыть комнату ${closing}?` : `Убрать комнату ${closing}?`,
         `<p>${host ? 'Комната и партия удалятся у всех игроков. Вернуть их нельзя.' : 'Она пропадёт только из вашего списка, остальные продолжат играть. Вернуться на своё место вы не сможете.'}</p>
         <div class="btns">${btn('closeNo', 'Оставить')}${btn('closeGo', host ? 'Закрыть комнату' : 'Убрать из списка', 'main')}</div>`];
     },
-    again: () => ['Ещё партия', modeForm('am') + `<div class="btns">${btn('againGo', 'Начать', 'main')}</div>`],
+    again: () => ['Ещё партия', modeForm('am') + `<div class="startbar">${btn('againGo', 'Начать', 'main')}</div>`],
   };
   function openSheet(kind) {
     const [title, html] = SHEETS[kind](), d = $('sheet');
@@ -788,7 +822,7 @@
       return;
     }
     const f = e.target.closest('.modes');
-    if (f && e.target.name === f.id) f.querySelector('.own').hidden = e.target.value !== 'own';
+    if (f) changeMode(f, e.target);
   });
 
   function render() {
@@ -810,12 +844,16 @@
     const tone = (day, dark, what = 'fill') => `style="${what}:light-dark(${day},${dark})"`;
     const last = Art.ridgeline(...R[4].slice(0, 4)).y, near = Art.ridgeline(...R[3].slice(0, 4)).y;
     const top = last(1060) + 2, trail = `M690 905C760 868 905 893 930 868S800 842 850 822S1010 ${(top + 16).toFixed(1)} 1060 ${top.toFixed(1)}`;
-    const x = 930;
+    const x = 930, bloom = E.rng('anemones');
+    const anemones = Array.from({ length: 150 }, () => {
+      const t = bloom(1000) / 1000, px = bloom(2) ? bloom(560) : 1130 + bloom(470), py = last(px) + 14 + t * t * 130;
+      return `<ellipse cx="${px}" cy="${py.toFixed(1)}" rx="${(2.2 + t * 4.6).toFixed(1)}" ry="${(1.5 + t * 3).toFixed(1)}" ${bloom(3) ? tone('#932c3b', '#7f2632') : tone('#b84b52', '#9a3a41')}/>`;
+    }).join('');
     $('vista').innerHTML = `<defs><linearGradient id="dawn" x2="0" y2="1"><stop ${tone('#dfe5e1', '#101a24', 'stop-color')}/><stop offset=".55" ${tone('#f1e6d4', '#223440', 'stop-color')}/><stop offset="1" ${tone('#eccfae', '#42575c', 'stop-color')}/></linearGradient></defs>
       <path fill="url(#dawn)" d="M0 0H1600V900H0Z"/><g ${tone('transparent', '#ece8d8')}>${stars}</g><circle cx="800" cy="412" r="60" ${tone('#fbf4e4', '#ece6d0')}/><g ${tone('transparent', '#d9d2b9')}><circle cx="780" cy="396" r="13"/><circle cx="822" cy="424" r="17"/><circle cx="792" cy="440" r="7"/><circle cx="818" cy="386" r="6"/></g>` +
       R.map(([b, a, seed, rough, day, dark], i) => `<g class="ridge" style="--i:${i}"><path ${tone(day, dark)} d="${Art.ridgeline(b, a, seed, rough).d}"/>` +
         (i === 3 ? `<g transform="translate(${x - 170} ${(near(x - 170) - 18).toFixed(1)}) scale(.95)" style="--g:light-dark(#2c4b44,#0d1616);--d:light-dark(#557069,#1c2a2b)"><use href="#fauna-hyrax"/></g>` : '') +
-        (i === 4 ? `<path class="trail" d="${trail}"/>` : '') + '</g>').join('') +
+        (i === 4 ? `${anemones}<path class="trail" d="${trail}"/>` : '') + '</g>').join('') +
       `<g class="soar"><g transform="translate(1000 425) scale(1.4)" style="--g:light-dark(#3b524c,#8fa1a0);--d:light-dark(#e9e2d2,#24363f)"><use href="#fauna-vulture"/></g></g>`;
   })();
 

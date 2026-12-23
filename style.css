@@ -8,6 +8,7 @@
   --line: light-dark(#d0d6cd, #37443f);
   --go: light-dark(#234a43, #d6e3d3);
   --ongo: light-dark(#f7f8f4, #17231f);
+  --go2: light-dark(#17372f, #eef4ea);
   --mark: light-dark(#143c35, #f3efe0);
   --edge: light-dark(#8b9890, #0b1210);
   --serif: Alegreya, "Palatino Linotype", Georgia, serif;
@@ -33,7 +34,7 @@ h3 { font-size: 20px; line-height: 1.2 }
 
 button { font: 500 18px/1.2 "Alegreya Sans", "Gill Sans", Calibri, sans-serif; min-height: 46px; padding: 8px 18px; border: 1px solid light-dark(#9fada6, #5a6b64); border-radius: 10px; background: transparent; color: var(--ink); cursor: pointer; touch-action: manipulation; transition: background-color .15s, border-color .15s, transform .12s }
 button:not(:disabled):active { transform: scale(.97) }
-@media (hover: hover) { button:not(:disabled):hover { border-color: var(--ink) } button.main:not(:disabled):hover { background: light-dark(#17372f, #eef4ea) } }
+@media (hover: hover) { button:not(:disabled):hover { border-color: var(--ink) } button.main:not(:disabled):hover { background: var(--go2); border-color: var(--go2) } }
 button.main { background: var(--go); border-color: var(--go); color: var(--ongo) }
 button:disabled { opacity: .45; cursor: default }
 button.link { border: 0; padding-inline: 0; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 5px }
@@ -51,6 +52,17 @@ input:not([type=radio]) { width: 100%; min-height: 48px; padding: 8px 14px; font
 .fauna .gap { stroke: var(--d); stroke-width: 2.2; paint-order: stroke }
 .seam { stroke: #fbf8ef; stroke-width: 1.6; opacity: .75 }
 .edge { fill: var(--edge) }
+
+/* Бордовый акцент меню: главная, комната и выбор целей. На поле остаётся тёмно-зелёный, чтобы не спорить с фишками. */
+#home, #lobby, #sheet[data-kind=solo], #sheet[data-kind=again], #sheet[data-kind=close] {
+  --go: light-dark(#7f1f30, #972f3b); --go2: light-dark(#661423, #ac3d49); --ongo: #fff6f1;
+  --mark: light-dark(#7f1f30, #e8a097); --accent: light-dark(#7f1f30, #e8a097);
+}
+.poster h1 { color: light-dark(#7f1f30, #f1ece0) }
+#lobby h1, #recentList b, .modes > label:has(:checked) b { color: var(--accent) }
+#home .link, #lobby .link { color: var(--accent) }
+@media (hover: hover) { #home button:not(:disabled):hover, #lobby button:not(:disabled):hover { border-color: var(--accent) } }
+#home input:focus, #lobby input:focus { border-color: var(--accent) }
 
 /* Главная */
 .poster { position: relative; height: min(58vh, 640px, 115vw); min-height: 300px; overflow: hidden; background: light-dark(#e6e4d8, #1b2a33) }
@@ -89,14 +101,20 @@ input:not([type=radio]) { width: 100%; min-height: 48px; padding: 8px 14px; font
 .modes > label { display: flex; gap: 14px; align-items: center; padding: 11px 2px; border-bottom: 1px solid var(--line); cursor: pointer; font-size: 17px }
 .modes b { display: block; font-size: 19px; font-weight: 500; color: var(--ink) }
 .modes input { accent-color: var(--go); width: 20px; height: 20px; margin: 0; flex: none }
-.own { display: grid; gap: 6px; padding: 12px 0 }
-.own div { display: flex; align-items: center; gap: 6px }
-.own span { flex: 1; padding-left: 4px }
-.own label { position: relative; width: 44px; height: 44px; cursor: pointer; color: var(--ink) }
-.own input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0 }
-.own i { display: grid; place-items: center; height: 100%; border: 1px solid var(--line); border-radius: 8px; font-style: normal; font-weight: 500; font-size: 18px; transition: background-color .15s }
-.own :checked + i { background: var(--go); border-color: var(--go); color: var(--ongo) }
-.own :focus-visible + i { outline: 2px solid var(--mark); outline-offset: 2px }
+.modes article:first-child { border-top: 0 }
+.modes .note { padding: 14px 0 4px; border-top: 1px solid var(--line) }
+.modes .set .note { border: 0 }
+.opts { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 4px 0 }
+.opts label { position: relative; min-height: 44px; cursor: pointer; color: var(--ink) }
+.opts input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer }
+.opts i { display: grid; place-items: center; height: 100%; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; font-style: normal; font-weight: 500; font-size: 17px; line-height: 1.1; text-align: center; transition: background-color .15s }
+.opts :checked + i { background: var(--go); border-color: var(--go); color: var(--ongo) }
+.opts :focus-visible + i { outline: 2px solid var(--mark); outline-offset: 2px }
+.goal { grid-column: 1 / -1; display: grid; gap: 6px }
+.startbar { position: sticky; bottom: 0; z-index: 2; display: grid; padding: 10px 0 12px; background: linear-gradient(#0000, var(--ground) 10px) }
+#lobby .startbar { --ground: var(--paper) }
+#sheet .startbar { --ground: var(--panel); bottom: -28px; margin-bottom: -28px; padding-bottom: 16px }
+#sheet[data-kind=solo] #sheetBody, #sheet[data-kind=again] #sheetBody { scroll-padding-bottom: 84px }
 
 /* Игра */
 [data-screen=game] { overflow: hidden }
@@ -195,7 +213,7 @@ input:not([type=radio]) { width: 100%; min-height: 48px; padding: 8px 14px; font
 /* тайл уже на поле: в ряду осталось только животное, оно подсвечено своим цветом */
 .gone path { fill: none; stroke: var(--soft); stroke-opacity: .6; stroke-width: 1.5; stroke-dasharray: 4 5 }
 .pair .f.f.alone { transform: translateY(-36px) scale(1.55); box-shadow: none }
-.f.alone::before { content: ""; position: absolute; inset: -5px; border-radius: 50%; z-index: -1; background: var(--c); opacity: .5; filter: blur(7px); animation: glow 1.1s ease-in-out infinite alternate }
+.f.lit::before { content: ""; position: absolute; inset: -5px; border-radius: 50%; z-index: -1; background: var(--c); opacity: .5; filter: blur(7px); animation: glow 1.1s ease-in-out infinite alternate }
 .f.lift { animation: lift .42s var(--ease) }
 #market:not(.active) .t, #market:not(.active) .f { opacity: .6 }
 .pair .t.on .edge { fill: var(--mark); stroke: var(--mark); stroke-width: 8; transform: none }
@@ -282,6 +300,8 @@ td small { color: var(--soft); font-size: 15px }
 @keyframes rise { from { opacity: 0; transform: translateY(46px) } }
 @keyframes soar { from { transform: translate(-60px, 24px) } to { transform: translate(70px, -26px) } }
 
+@media (min-width: 620px) { .opts { grid-template-columns: repeat(4, 1fr) } }
+@media (max-width: 380px) { #action button { padding-inline: 12px } #action .turn { width: 46px; padding: 0 } }
 @media (min-width: 1000px) {
   [data-screen=game] #game { grid-template: "top top" auto "chips side" auto "stage side" minmax(0, 1fr) "market side" auto "action side" auto / minmax(0, 1fr) 384px }
   .top { padding: 6px 20px; border-bottom: 1px solid var(--line) }
