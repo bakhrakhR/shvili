@@ -3,6 +3,7 @@
   'use strict';
   const { Engine: E, Art, Texts: X, Net } = window;
   const $ = id => document.getElementById(id);
+  const version = new URLSearchParams(((document.currentScript || {}).src || '').split('?')[1]).get('v');
   const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
   const plural = (n, one, few, many) => {
     const a = Math.abs(n) % 100, b = a % 10;
@@ -1078,6 +1079,24 @@
       if (to) to.focus({ preventScroll: true });
     }
   }
+
+  /* ---------- Новая версия ---------- */
+
+  // Вкладка на телефоне живёт днями и сама не узнаёт, что сайт обновили. Спрашиваем номер версии у самой страницы.
+  let asked = -1e9;
+  async function checkVersion() {
+    if (!version || document.hidden || performance.now() - asked < 150e3) return;
+    asked = performance.now();
+    try {
+      const last = /app\.js\?v=([\w.-]+)/.exec(await (await fetch(location.pathname, { cache: 'reload' })).text());
+      $('fresh').hidden = !last || last[1] === version;
+    } catch { asked = -1e9; /* нет связи, спросим позже */ }
+  }
+  $('fresh').onclick = () => location.reload(); // партии хранятся в журнале, теряется только незавершённый ход
+  $('version').textContent = version ? 'Версия ' + version : '';
+  document.addEventListener('visibilitychange', checkVersion);
+  window.addEventListener('pageshow', checkVersion);
+  setInterval(checkVersion, 60e3);
 
   /* ---------- Запуск ---------- */
 

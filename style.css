@@ -319,6 +319,8 @@ td small { color: var(--soft); font-size: 15px }
 
 #toast { position: fixed; left: 50%; top: 108px; translate: -50% -12px; width: max-content; max-width: min(92vw, 460px); padding: 11px 18px; border-radius: 10px; background: var(--ink); color: var(--paper); opacity: 0; pointer-events: none; transition: opacity .25s, translate .25s; z-index: 5; overflow-wrap: anywhere }
 #toast.on { opacity: 1; translate: -50% 0 }
+#fresh { position: fixed; left: 50%; top: 58px; translate: -50% 0; width: max-content; max-width: 92vw; background: #7c1f2c; border-color: #7c1f2c; color: #fff; z-index: 6; box-shadow: 0 6px 20px #0003; animation: fade .3s }
+#fresh[hidden] { display: none }
 
 @keyframes fade { from { opacity: 0 } }
 @keyframes veil { from { opacity: 0 } }
