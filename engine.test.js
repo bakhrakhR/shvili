@@ -11,11 +11,12 @@ const B = str => Object.fromEntries(str.trim().split(/\s+/).map(x => [x.slice(1)
 const sc = (animal, card, str) => E.animalScores(B(str), 'cards', Array(5).fill(card))[L[animal]];
 const line = (a, n, q = 0, r = 0) => Array.from({ length: n }, (_, i) => `${a}${q + i},${r}`).join(' ');
 
-test('состав тайлов', () => {
-  eq(E.TILES.length, 85);
-  eq(E.TILES.filter(t => t.key).length, 25);
+test('состав тайлов базы', () => {
+  const base = E.TILES.slice(0, E.BASE_TILES);
+  eq(base.length, 85);
+  eq(base.filter(t => t.key).length, 25);
   const combo = {}, animal = [0, 0, 0, 0, 0], sets = new Set();
-  for (const t of E.TILES) {
+  for (const t of base) {
     combo[t.terr] = (combo[t.terr] || 0) + 1;
     t.animals.forEach(a => animal[a]++);
     eq(new Set(t.animals).size, t.animals.length);

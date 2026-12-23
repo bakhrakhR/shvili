@@ -16,6 +16,11 @@
   const [HYRAX, IBEX, TURTLE, VULTURE, HOOPOE] = [0, 1, 2, 3, 4];
   const TOKENS_PER_ANIMAL = 20;
   const TURNS = 20;
+  // Дополнение «Вехи»
+  const ADD_TOKENS = 7;    // добавка фишек каждого вида
+  const FAST_TURNS = 15;   // основных ходов в ускоренной партии
+  const FAST_SPARE = 5;    // пар в личном запасе, по одной фишке каждого вида
+  const MARK_AREA = 5;     // с какого размера области можно ставить веху
   const ROW = 4;
   const DROP_AFTER_MS = 3 * 60 * 1000;
   const SOLO_AREA = 7;
@@ -46,20 +51,32 @@
       for (const s of [0, 3, 7]) list.push({ terr, animals: pairs[(c + s) % 10], key: false });
       for (const s of [1, 4, 6]) list.push({ terr, animals: triples[(c + s) % 10], key: false });
     });
+    // Добавка: 15 ключевых и 30 двойных. Номера идут после базовых, старые партии не меняются.
+    for (let t = 0; t < 5; t++) for (const d of [0, 1, 3]) list.push({ terr: [t], animals: [(t + d) % 5], key: true });
+    pairs.forEach((terr, c) => {
+      list.push({ terr, animals: pairs[(c + 5) % 10], key: false });
+      for (const s of [2, 8]) list.push({ terr, animals: triples[(c + s) % 10], key: false });
+    });
     return list;
   })();
+  const BASE_TILES = 85, BASE_STARTERS = 5;
 
   // Стартовый тайл: три скреплённые клетки, все ландшафты и все животные, первая клетка ключевая.
   const START_CELLS = [[0, 0], [-1, 1], [0, 1]];
-  const STARTERS = [0, 1, 2, 3, 4].map(i => {
+  const STARTERS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => {
     const m = n => (i + n) % 5;
+    if (i >= BASE_STARTERS) return [ // добавка
+      { terr: [m(0)], animals: [m(4)], key: true, rot: 0 },
+      { terr: [m(1), m(3)], animals: [m(2), m(0), m(4)], key: false, rot: 1 },
+      { terr: [m(4), m(2)], animals: [m(3), m(1)], key: false, rot: 2 },
+    ];
     return [
       { terr: [m(0)], animals: [m(2)], key: true, rot: 0 },
       { terr: [m(1), m(2)], animals: [m(0), m(3)], key: false, rot: 1 },
       { terr: [m(3), m(4)], animals: [m(1), m(4), m(2)], key: false, rot: 2 },
     ];
   });
-  const START_ID = 100;
+  const START_ID = 200;
   const tile = id => id >= START_ID ? STARTERS[((id - START_ID) / 3) | 0][(id - START_ID) % 3] : TILES[id];
 
   // Ландшафт на стороне side с учётом поворота: первые три стороны от rot принадлежат terr[0].
@@ -112,7 +129,10 @@
   }
   function drawTile(s, rnd) {
     if (!s.left) return null;
+    // sure — тайлы, которые уже показали и замешали обратно: они точно в стопке, остальные неизвестны.
+    const known = s.sure.length ? rnd(s.left) : Infinity;
     s.left--;
+    if (known < s.sure.length) return s.sure.splice(known, 1)[0];
     return s.pool.splice(rnd(s.pool.length), 1)[0];
   }
   function swap(s, slots, rnd) {
@@ -143,39 +163,69 @@
 
   const MODES = ['cards', 'family', 'middle'];
   const LETTERS = ['A', 'B', 'C', 'D'];
+  const ALL_LETTERS = [...LETTERS, 'E', 'F', 'G']; // E, F, G приходят с дополнением
+  const MARK_LETTERS = [...'ABCDEFGHIJKL'];
 
   function start(ev) {
-    const { players: n, mode, cards } = ev.action;
-    if (!Number.isInteger(n) || n < 1 || n > 4 || !MODES.includes(mode)) return null;
+    // впятером и вшестером тайлов хватает только с дополнением, поэтому оно включается само
+    const { players: n, mode, cards } = ev.action, add = ev.action.add === true || ev.action.players > 4, fast = add && ev.action.fast === true;
+    if (!Number.isInteger(n) || n < 1 || n > (add ? 6 : 4) || !MODES.includes(mode)) return null;
+    const letters = add ? ALL_LETTERS : LETTERS;
     const rnd = rng(ev.seed);
     const s = {
       n, mode, solo: n === 1, cards: null, players: [],
       row: { tiles: [], tokens: [] },
-      pool: TILES.map((_, i) => i), left: Math.max(n, 2) * TURNS + 3,
-      bag: Array(5).fill(TOKENS_PER_ANIMAL), aside: [0, 0, 0, 0, 0],
+      pool: TILES.map((_, i) => i).slice(0, add ? TILES.length : BASE_TILES), sure: [],
+      left: Math.max(n, 2) * TURNS + 3 + (add ? n : 0),
+      bag: Array(5).fill(TOKENS_PER_ANIMAL + (add ? ADD_TOKENS : 0)), aside: [0, 0, 0, 0, 0],
       turn: 0, culled: false, over: false, last: null, auto: 0, at: ev.at, moves: 0,
+      add, fast, turns: fast ? FAST_TURNS : TURNS,
+      phase: null, keys: [], first: 0, open: null, // подготовка с ключевыми тайлами и открытые карты вех
+      interval: 0, acted: false,                   // промежуток между ходами и начал ли ходящий действовать
     };
     if (mode === 'cards') {
       s.cards = ANIMALS.map((_, i) => {
-        const r = LETTERS[rnd(4)];
-        return cards && LETTERS.includes(cards[i]) ? cards[i] : r;
+        const r = letters[rnd(letters.length)];
+        return cards && letters.includes(cards[i]) ? cards[i] : r;
       });
     }
-    const starters = [0, 1, 2, 3, 4];
+    const starters = STARTERS.map((_, i) => i).slice(0, add ? STARTERS.length : BASE_STARTERS);
     for (let p = 0; p < n; p++) {
       const id = starters.splice(rnd(starters.length), 1)[0];
       const board = {};
       START_CELLS.forEach(([q, r], j) => {
         board[key(q, r)] = { id: START_ID + id * 3 + j, rot: STARTERS[id][j].rot, token: null };
       });
-      s.players.push({ board, drops: 0, turns: 0, out: false });
+      s.players.push({ board, drops: 0, turns: 0, out: false, acts: 0, marks: Array(5).fill(null), spare: [], spareAt: -1 });
     }
     for (let i = 0; i < ROW; i++) s.row.tiles.push(drawTile(s, rnd));
     for (let i = 0; i < ROW; i++) s.row.tokens.push(drawToken(s, rnd));
     s.auto = settle(s, rnd);
     emptyAside(s);
     s.turn = rnd(n);
+    if (add) prepareMarks(s, rnd);
     return s;
+  }
+
+  // Подготовка дополнения: ключевой тайл каждому, открытые карты вех, запас ускоренной партии.
+  function prepareMarks(s, rnd) {
+    const shown = [];
+    while (s.keys.length < s.n) {
+      const id = drawTile(s, rnd);
+      (tile(id).key ? s.keys : shown).push(id);
+    }
+    s.sure = shown; s.left += shown.length;
+    s.open = TERRAINS.map(() => {
+      const deck = [...MARK_LETTERS];
+      return Array.from({ length: Math.max(2, s.n) }, () => deck.splice(rnd(deck.length), 1)[0]).sort();
+    });
+    if (s.fast) for (const p of s.players) for (let a = 0; a < FAST_SPARE; a++) {
+      s.bag[a]--;
+      p.spare.push({ tile: drawTile(s, rnd), token: a });
+    }
+    s.first = s.turn;
+    s.phase = 'keys';
+    s.turn = (s.first + s.n - 1) % s.n; // выбирают в порядке, обратном порядку хода
   }
 
   const slot = i => Number.isInteger(i) && i >= 0 && i < ROW;
@@ -184,13 +234,53 @@
     for (const k in board) for (const m of around(k)) if (!board[m]) out.add(m);
     return [...out];
   };
-  const accepts = (cell, animal) => !!cell && cell.token === null && tile(cell.id).animals.includes(animal);
+  const accepts = (cell, animal) => !!cell && cell.token === null && cell.mark === undefined && tile(cell.id).animals.includes(animal);
+
+  // Ландшафты, для которых на только что выложенный тайл можно поставить веху.
+  function markable(board, at, marks) {
+    return [...tile(board[at].id).terr].filter(t => marks[t] === null && region(board, at, t).length >= MARK_AREA);
+  }
+
+  // Общая проверка: тайл id с фишкой animal ложится в at, фишка в put, веха mark.
+  function badPlacement(s, p, id, animal, a) {
+    if (!Number.isInteger(a.rot) || a.rot < 0 || a.rot > 5) return 'rot';
+    if (typeof a.at !== 'string' || !/^-?\d{1,2},-?\d{1,2}$/.test(a.at) || key(...parse(a.at)) !== a.at) return 'cell';
+    if (p.board[a.at] || !around(a.at).some(k => p.board[k])) return 'cell';
+    if (a.mark !== undefined && a.mark !== null) {
+      const { t, c } = a.mark;
+      if (!s.add || !Number.isInteger(t) || t < 0 || t > 4 || !s.open[t].includes(c) || a.put === a.at) return 'mark';
+      if (!markable({ ...p.board, [a.at]: { id, rot: a.rot, token: null } }, a.at, p.marks).includes(t)) return 'mark';
+    }
+    if (a.put !== null) {
+      const target = a.put === a.at ? { id, token: null }
+        : typeof a.put === 'string' && Object.prototype.hasOwnProperty.call(p.board, a.put) ? p.board[a.put] : null;
+      if (!accepts(target, animal)) return 'put';
+    }
+    return null;
+  }
+  // Ускоренная партия: одна пара из запаса за промежуток, пока ходящий не начал действовать сам.
+  const canSpare = (s, seat) => {
+    const p = s && s.players[seat];
+    return !!p && s.fast && !s.over && !s.phase && !p.out && p.spare.length > 0 && p.turns < s.turns &&
+      p.spareAt !== s.interval && (seat !== s.turn || !s.acted);
+  };
 
   // Возвращает причину отказа или null. Интерфейс и редьюсер пользуются одной проверкой.
   function illegal(s, seat, a) {
     if (!s || s.over) return 'over';
-    if (seat !== s.turn) return 'turn';
     const p = s.players[seat];
+    if (a.t === 'spare' || a.t === 'trade') {
+      if (!canSpare(s, seat)) return 'spare';
+      const has = i => Number.isInteger(i) && i >= 0 && i < p.spare.length;
+      if (a.t === 'trade') return p.drops < 1 ? 'drops' : has(a.i) && has(a.j) && a.i !== a.j ? null : 'slots';
+      return has(a.i) ? badPlacement(s, p, p.spare[a.i].tile, p.spare[a.i].token, a) : 'slots';
+    }
+    if (seat !== s.turn) return 'turn';
+    if ((s.phase === 'keys') !== (a.t === 'key')) return 'phase';
+    if (a.t === 'key') {
+      if (!Number.isInteger(a.i) || a.i < 0 || a.i >= s.keys.length) return 'slots';
+      return badPlacement(s, p, s.keys[a.i], null, { at: a.at, rot: a.rot, put: null });
+    }
     if (a.t === 'cull') return s.culled ? 'culled' : tripleSlots(s.row.tokens) ? null : 'triple';
     if (a.t === 'wipe') {
       if (p.drops < 1) return 'drops';
@@ -201,31 +291,50 @@
     if (a.t === 'turn') {
       if (!slot(a.tile) || !slot(a.token)) return 'slots';
       if (a.tile !== a.token && p.drops < 1) return 'drops';
-      if (!Number.isInteger(a.rot) || a.rot < 0 || a.rot > 5) return 'rot';
-      if (typeof a.at !== 'string' || !/^-?\d{1,2},-?\d{1,2}$/.test(a.at) || key(...parse(a.at)) !== a.at) return 'cell';
-      if (p.board[a.at] || !around(a.at).some(k => p.board[k])) return 'cell';
-      if (a.put !== null) {
-        const animal = s.row.tokens[a.token];
-        const target = a.put === a.at ? { id: s.row.tiles[a.tile], token: null }
-          : typeof a.put === 'string' && Object.prototype.hasOwnProperty.call(p.board, a.put) ? p.board[a.put] : null;
-        if (!accepts(target, animal)) return 'put';
-      }
-      return null;
+      return badPlacement(s, p, s.row.tiles[a.tile], s.row.tokens[a.token], a);
     }
     return 'action';
   }
 
+  // Можно ли продолжить без того, чей сейчас ход: он молчит дольше DROP_AFTER_MS.
+  const canDrop = (s, seat, at) => !!s && !s.over && !s.solo && seat !== s.turn && !!s.players[seat] && !s.players[seat].out && at - s.at >= DROP_AFTER_MS;
+
   function nextSeat(s) {
     for (let i = 1; i <= s.n; i++) {
       const seat = (s.turn + i) % s.n;
-      if (!s.players[seat].out && s.players[seat].turns < TURNS) return seat;
+      if (!s.players[seat].out && s.players[seat].turns < s.turns) return seat;
     }
     return -1;
   }
   function passTurn(s) {
-    s.culled = false;
+    s.culled = s.acted = false;
+    s.interval++;
     const seat = nextSeat(s);
     if (seat < 0) s.over = true; else s.turn = seat;
+  }
+  function passKey(s) { // следующий выбирает ключевой тайл; первый игрок выбирает последним
+    while (s.turn !== s.first) {
+      s.turn = (s.turn + s.n - 1) % s.n;
+      if (!s.players[s.turn].out) return;
+    }
+    s.phase = null;
+    if (s.players[s.first].out) s.turn = nextSeat(s);
+  }
+  // Выложить тайл, поставить веху и фишку. Возвращает запись о ходе.
+  function lay(s, p, id, animal, a) {
+    p.board[a.at] = { id, rot: a.rot, token: null };
+    const mark = a.mark || null;
+    if (mark) {
+      p.board[a.at].mark = mark.t;
+      p.marks[mark.t] = mark.c;
+      s.open[mark.t].splice(s.open[mark.t].indexOf(mark.c), 1);
+    }
+    if (a.put === null) s.bag[animal]++;
+    else {
+      p.board[a.put].token = animal;
+      if (tile(p.board[a.put].id).key) p.drops++;
+    }
+    return { at: a.at, put: a.put, animal, tile: id, mark };
   }
 
   function reduce(prev, ev) {
@@ -238,20 +347,40 @@
     }
 
     if (a.t === 'drop') { // партия продолжается без того, кто долго не ходит
-      if (!prev || prev.over || prev.solo || ev.seat === prev.turn || !prev.players[ev.seat] ||
-        prev.players[ev.seat].out || ev.at - prev.at < DROP_AFTER_MS) return prev;
+      if (!canDrop(prev, ev.seat, ev.at)) return prev;
       const s = structuredClone(prev);
       s.players[s.turn].out = true;
       s.last = { seat: s.turn, t: 'drop' };
       s.at = ev.at; s.moves++;
       emptyAside(s);
-      if (s.players.filter(p => !p.out).length < 2) s.over = true; else passTurn(s);
+      if (s.players.filter(p => !p.out).length < 2) s.over = true; else if (s.phase === 'keys') passKey(s); else passTurn(s);
       return s;
     }
 
     if (illegal(prev, ev.seat, a)) return prev;
     const s = structuredClone(prev), p = s.players[ev.seat], rnd = rng(ev.seed);
-    s.at = ev.at; s.moves++; s.auto = 0;
+    if (ev.seat === s.turn) s.at = ev.at; // чужая пара из запаса не продлевает ожидание ходящего
+    s.moves++; s.auto = 0; p.acts++;
+
+    if (a.t === 'key') {
+      p.board[a.at] = { id: s.keys.splice(a.i, 1)[0], rot: a.rot, token: null };
+      s.last = { seat: ev.seat, t: 'key', at: a.at };
+      passKey(s);
+      return s;
+    }
+    if (a.t === 'trade') {
+      p.drops--;
+      [p.spare[a.i].token, p.spare[a.j].token] = [p.spare[a.j].token, p.spare[a.i].token];
+      s.last = { seat: ev.seat, t: 'trade' };
+      return s;
+    }
+    if (a.t === 'spare') {
+      const pair = p.spare.splice(a.i, 1)[0];
+      p.spareAt = s.interval;
+      s.last = { seat: ev.seat, t: 'spare', ...lay(s, p, pair.tile, pair.token, a) };
+      return s;
+    }
+    if (a.t !== 'turn') s.acted = true;
 
     if (a.t === 'cull') {
       s.culled = true;
@@ -273,14 +402,8 @@
     if (a.tile !== a.token) p.drops--;
     const id = s.row.tiles[a.tile], animal = s.row.tokens[a.token];
     s.row.tiles[a.tile] = null; s.row.tokens[a.token] = null;
-    p.board[a.at] = { id, rot: a.rot, token: null };
-    if (a.put === null) s.bag[animal]++;
-    else {
-      p.board[a.put].token = animal;
-      if (tile(p.board[a.put].id).key) p.drops++;
-    }
     p.turns++;
-    s.last = { seat: ev.seat, t: 'turn', at: a.at, put: a.put, animal, tile: id };
+    s.last = { seat: ev.seat, t: 'turn', ...lay(s, p, id, animal, a) };
 
     if (s.solo) { // из ряда уходят тайл и фишка, самые дальние от стопки; остальные сдвигаются
       s.row.tiles = s.row.tiles.filter(x => x !== null).slice(0, -1);
@@ -377,7 +500,30 @@
   };
   const T = TABLES;
 
-  function scoreHyrax(cells, card) {
+  /*
+   * Числа дополнения. Помеченные «наше» в описании не найдены и подобраны для Швиля:
+   * их можно менять здесь, описания целей и карт в интерфейсе подстроятся сами.
+   */
+  const ADD = {
+    hyraxE: 3, hyraxF: 12, hyraxG: [5, 12, 20, 29],                     // G наше
+    ibexE: 10, ibexF: 13, ibexG: 15,                                    // наше
+    turtleE: [2, 4, 8, 13, 18, 24], turtleF: { min: 3, max: 7, hyrax: 2 }, turtleG: [1, 3, 7, 10, 14], // наше
+    vultureE: 7, vultureF: [3, 6, 9, 13, 17, 21, 25, 29], vultureG: [6, 13, 20, 28], // F и G наше
+    hoopoeE: [0, 0, 0, 2, 2, 4], hoopoeF: 3, hoopoeG: [0, 1, 2, 3, 5],  // G наше
+    // Карты вех: F, H, I, J наше (в описании известно только, что пара ключевых даёт 3)
+    markAnimal: 1, markF: [1, 3, 5, 7], markG: 1, markH: 2, markI: 1, markJ: 2, markK: [5, 4, 3, 2, 1], markL: 3,
+  };
+  const CARMEL = 1, SEA = 3, FIELDS = 4; // лес, река и прерия описания
+  const onLand = (board, k, t) => tile(board[k].id).terr.includes(t);
+
+  function scoreHyrax(cells, card, board) {
+    if (card === 'E') {
+      const set = new Set(cells);
+      return ADD.hyraxE * cells.filter(c => !around(c).some(k => set.has(k)) && around(c).some(k => !board[k])).length;
+    }
+    if (card === 'F') return ADD.hyraxF * groups(cells).filter(x => x.length >= 3 &&
+      new Set(x.flatMap(around).map(k => board[k] ? board[k].token : null).filter(a => a !== null && a !== HYRAX)).size === 4).length;
+    if (card === 'G') return step(ADD.hyraxG, groups(cells).filter(x => x.length === 2 && x.some(k => onLand(board, k, CARMEL))).length);
     const g = groups(cells).map(x => x.length), count = n => g.filter(x => x === n).length;
     if (card === 'A') return step(T.hyraxA, count(2));
     if (card === 'B') return count(3) * 10;
@@ -385,7 +531,7 @@
     return sum(g.map(n => T.hyraxD[n - 1] || 0));
   }
 
-  function scoreIbex(cells, card) {
+  function scoreIbex(cells, card, board) {
     if (card === 'C') return sum(groups(cells).map(g => step(T.ibexC, g.length)));
     return partitionScore(cells, (g, add) => {
       const move = (c, d, n = 1) => { const [q, r] = parse(c); return key(q + DIRS[d][0] * n, r + DIRS[d][1] * n); };
@@ -400,6 +546,19 @@
             add([c, a], T.ibexB[1]);
             add([c, a, b], T.ibexB[2]);
             add([c, a, b, e], T.ibexB[3]); // ромб: два треугольника с общей стороной
+          }
+        } else if (card === 'E') { // дуга из трёх: c в середине, соседи через одну сторону
+          for (let d = 0; d < 6; d++) add([move(c, d), c, move(c, (d + 2) % 6)], ADD.ibexE);
+        } else if (card === 'F') { // треугольник, минус очко за каждое животное вокруг
+          for (let d = 0; d < 6; d++) {
+            const trio = [c, move(c, d), move(c, (d + 1) % 6)];
+            const crowd = new Set(trio.flatMap(around).filter(k => !trio.includes(k) && board[k] && board[k].token !== null)).size;
+            add(trio, Math.max(0, ADD.ibexF - crowd));
+          }
+        } else if (card === 'G') { // ромб, где есть тайл с полями
+          for (let d = 0; d < 6; d++) {
+            const four = [c, move(c, d), move(c, (d + 1) % 6), move(c, (d + 2) % 6)];
+            if (four.every(k => g.includes(k)) && four.some(k => onLand(board, k, FIELDS))) add(four, ADD.ibexG);
           }
         }
       }
@@ -423,12 +582,32 @@
       if (card === 'A') total += step(T.turtleA, g.length);
       else if (card === 'B') total += step(T.turtleB, g.length);
       else if (card === 'C') total += step(T.turtleC, g.length);
+      else if (card === 'E') total += isZigzag(g) ? step(ADD.turtleE, g.length) : 0;
+      else if (card === 'F') {
+        const near = new Set(g.flatMap(around).filter(k => board[k] && board[k].token === HYRAX)).size;
+        if (g.length >= ADD.turtleF.min) total += Math.min(g.length, ADD.turtleF.max) + near * ADD.turtleF.hyrax;
+      } else if (card === 'G') total += step(ADD.turtleG, g.length) + g.filter(k => onLand(board, k, SEA)).length;
       else if (g.length >= TURTLE_D_MIN) {
         const guests = new Set(g.flatMap(around).filter(k => board[k] && board[k].token !== null && board[k].token !== TURTLE));
         total += g.length + guests.size;
       }
     }
     return total;
+  }
+
+  // Зигзаг: шаги чередуются между двумя соседними направлениями.
+  function isZigzag(g) {
+    if (g.length < 3) return true;
+    const set = new Set(g), near = k => around(k).filter(m => set.has(m));
+    let at = g.find(k => near(k).length === 1), prev = null;
+    if (!at) return false; // замкнутая цепочка
+    const dirs = [];
+    for (let i = 1; i < g.length; i++) {
+      const next = near(at).find(m => m !== prev);
+      dirs.push(around(at).indexOf(next));
+      prev = at; at = next;
+    }
+    return dirs.every((d, i) => i < 2 || d === dirs[i - 2]) && [1, 5].includes((dirs[1] - dirs[0] + 6) % 6);
   }
 
   function scoreVulture(cells, card, board) {
@@ -440,7 +619,26 @@
       return step(T.vultureB, alone.filter(c => seen.has(c)).length);
     }
     if (card === 'C') return lines.length * 3;
+    if (card === 'E') { // пара: оба видят только друг друга
+      const seen = {};
+      for (const [a, b] of lines) { seen[a] = (seen[a] || 0) + 1; seen[b] = (seen[b] || 0) + 1; }
+      return ADD.vultureE * lines.filter(([a, b]) => seen[a] === 1 && seen[b] === 1).length;
+    }
+    if (card === 'F') { // видит удода не вплотную; сип или соседний удод закрывают обзор дальше
+      return step(ADD.vultureF, cells.filter(c => DIRS.some(([dq, dr]) => {
+        const [q, r] = parse(c);
+        for (let i = 1; i <= 60; i++) {
+          const m = board[key(q + dq * i, r + dr * i)], a = m ? m.token : null;
+          if (a === HOOPOE) return i > 1;
+          if (a === VULTURE) return false;
+        }
+        return false;
+      })).length);
+    }
     const idx = new Map(cells.map((c, i) => [c, i]));
+    if (card === 'G') return step(ADD.vultureG, bestPartition(cells.length, lines
+      .filter(([, , between]) => new Set(between.flatMap(k => board[k] ? tile(board[k].id).terr : [])).size >= 3)
+      .map(([a, b]) => ({ mask: (1 << idx.get(a)) | (1 << idx.get(b)), pts: 1 }))));
     return bestPartition(cells.length, lines.map(([a, b, between]) => {
       const kinds = new Set(between.map(k => board[k] ? board[k].token : null).filter(x => x !== null));
       return { mask: (1 << idx.get(a)) | (1 << idx.get(b)), pts: step(T.vultureD, kinds.size) };
@@ -468,6 +666,13 @@
       const n = tally(around(c)), others = n.filter((_, a) => a !== HOOPOE);
       if (card === 'A') return n.filter(Boolean).length;
       if (card === 'B') return step(T.hoopoeB, others.filter(x => x >= 2).length);
+      if (card === 'E') return step(ADD.hoopoeE, sum(n));
+      if (card === 'F') return n.filter(Boolean).length === 2 ? ADD.hoopoeF : 0;
+      if (card === 'G') { // чем соседние тайлы касаются тайла удода
+        const touch = new Set();
+        around(c).forEach((k, d) => { if (board[k]) touch.add(sideTerrain(board[k].id, board[k].rot, (d + 3) % 6)); });
+        return step(ADD.hoopoeG, touch.size);
+      }
       return Math.max(...others);
     }));
   }
@@ -484,24 +689,39 @@
 
   /* ---------- Подсчёт: ландшафты и итог ---------- */
 
-  function areas(board) { // самая большая область каждого ландшафта: список клеток
-    return TERRAINS.map((_, t) => {
-      const has = k => tile(board[k].id).terr.includes(t), seen = new Set();
-      let best = [];
-      for (const k in board) {
-        if (seen.has(k) || !has(k)) continue;
-        seen.add(k);
-        const g = [k];
-        for (let i = 0; i < g.length; i++) around(g[i]).forEach((m, d) => {
-          if (!board[m] || seen.has(m)) return;
-          if (sideTerrain(board[g[i]].id, board[g[i]].rot, d) !== t) return;
-          if (sideTerrain(board[m].id, board[m].rot, (d + 3) % 6) !== t) return;
-          seen.add(m); g.push(m);
-        });
-        if (g.length > best.length) best = g;
-      }
-      return best;
+  function region(board, from, t) { // область ландшафта t вокруг клетки from
+    const seen = new Set([from]), g = [from];
+    for (let i = 0; i < g.length; i++) around(g[i]).forEach((m, d) => {
+      if (!board[m] || seen.has(m)) return;
+      if (sideTerrain(board[g[i]].id, board[g[i]].rot, d) !== t) return;
+      if (sideTerrain(board[m].id, board[m].rot, (d + 3) % 6) !== t) return;
+      seen.add(m); g.push(m);
     });
+    return g;
+  }
+  function regions(board, t) { // все области ландшафта
+    const seen = new Set(), out = [];
+    for (const k in board) {
+      if (seen.has(k) || !onLand(board, k, t)) continue;
+      const g = region(board, k, t);
+      g.forEach(m => seen.add(m));
+      out.push(g);
+    }
+    return out;
+  }
+  // Самая большая область каждого ландшафта: список клеток.
+  const areas = board => TERRAINS.map((_, t) => regions(board, t).reduce((best, g) => g.length > best.length ? g : best, []));
+
+  // Прибавка к области от карты вехи и очки самой карты.
+  const markBoost = c => c === 'I' ? ADD.markI : c === 'J' ? ADD.markJ : 0;
+  function markScore(board, t, c) {
+    const a = 'ABCDE'.indexOf(c), here = Object.keys(board).filter(k => onLand(board, k, t));
+    if (a >= 0) return ADD.markAnimal * here.filter(k => board[k].token === a).length;
+    if (c === 'F') return step(ADD.markF, here.filter(k => tile(board[k].id).key && board[k].token !== null).length);
+    if (c === 'G') return ADD.markG * regions(board, t).length;
+    if (c === 'H') return ADD.markH * regions(board, t).filter(g => g.length >= 2).length;
+    if (c === 'K') return ADD.markK[regions(board, t).length - 1] || 0;
+    return c === 'L' ? ADD.markL : 0;
   }
 
   function majority(sizes) { // размеры областей соперников по одному ландшафту -> бонусы
@@ -518,14 +738,16 @@
   function score(s) {
     const rows = s.players.map((p, seat) => {
       const animals = animalScores(p.board, s.mode, s.cards);
-      return { seat, out: p.out, animals, areas: areas(p.board).map(a => a.length), bonus: [0, 0, 0, 0, 0], drops: p.drops };
+      const sizes = areas(p.board).map((a, t) => a.length + markBoost(p.marks[t])); // с прибавкой вех I и J
+      const marks = p.marks.map((c, t) => c === null ? null : markScore(p.board, t, c));
+      return { seat, out: p.out, animals, areas: sizes, bonus: [0, 0, 0, 0, 0], drops: p.drops, marks };
     });
     const active = rows.filter(r => !r.out);
     for (let t = 0; t < 5; t++) {
       if (s.solo) rows[0].bonus[t] = rows[0].areas[t] >= SOLO_AREA ? 2 : 0;
       else if (s.mode !== 'family') majority(active.map(r => r.areas[t])).forEach((b, i) => { active[i].bonus[t] = b; });
     }
-    for (const r of rows) r.total = sum(r.animals) + sum(r.areas) + sum(r.bonus) + r.drops;
+    for (const r of rows) r.total = sum(r.animals) + sum(r.areas) + sum(r.bonus) + sum(r.marks) + r.drops; // null в сумме равен нулю
     const rank = r => r.total * 1000 + r.drops;
     const top = Math.max(...active.map(rank));
     return { rows, winners: active.filter(r => rank(r) === top).map(r => r.seat) };
@@ -533,6 +755,8 @@
 
   const api = {
     TERRAINS, ANIMALS, TILES, STARTERS, TURNS, DROP_AFTER_MS, DIRS, TABLES, MODES, LETTERS,
+    BASE_TILES, START_ID, FAST_TURNS, FAST_SPARE, MARK_AREA, ALL_LETTERS, MARK_LETTERS, ADD,
+    canDrop, canSpare, markable, markScore, markBoost, region, regions,
     key, parse, around, tile, sideTerrain, frontier, accepts, tripleSlots,
     reduce, illegal, replay: events => events.reduce(reduce, null),
     score, animalScores, areas, majority, groups, sights, rng,

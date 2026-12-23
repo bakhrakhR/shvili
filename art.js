@@ -88,6 +88,23 @@
       <path class="c" d="M9 16C13 15 17 15.500 20 17M8 21.500C13 20.300 19 20.800 23 22.500M7.500 27C13 25.800 19 26.300 24 28"/></g>`,
   };
 
+  /* ---------- Вехи ---------- */
+
+  const MARK_TONE = ['#8f5c14', '#3d6626', '#475b79', '#1d617d', '#86302a'];
+  const blade = a => `<g transform="translate(0 -4) rotate(${a})"><path d="M-1.300 0V-27H6.500V-9H1.300V0Z"/><path class="c" d="M2.500 -25V-11M-.500 -21H6M-.500 -15.500H6"/></g>`;
+  const MARKS = [
+    // каменный тур
+    `<path d="M-21 27C-28 26 -28 17 -21 14.500C-12 11.500 13 11.500 21 14.500C28 17 28 26 21 27C10 28.500 -11 28.500 -21 27Z"/><path d="M-15 11.500C-21 10 -20 2 -14 0C-6 -2.500 9 -2.500 14 .500C20 3.500 19 10.500 13 11.300C5 12.300 -8 12.500 -15 11.500Z"/><path d="M-9 -4.500C-14 -6 -13 -13 -8 -14.500C-2 -16 6 -15.500 9 -13C13 -10 11 -5 7 -4.500C2 -3.800 -4 -3.500 -9 -4.500Z"/><path d="M-5 -17.500C-8.500 -19 -7 -25 -3 -26C1 -27 6 -25.500 6 -22C6 -18.500 3 -17 0 -16.800C-2 -16.600 -3.500 -16.800 -5 -17.500Z"/><path class="c" d="M-13 20q5 -2 9 0M4 4.500q4 -1.500 7 .500M-3 -9.500q3 -1 5 0"/>`,
+    // дозорная башня
+    `<path d="M-11.500 28L-9 -7H9L11.500 28Z"/><path d="M-14 -8.500V-25H-8.500V-20H-2.800V-25H2.800V-20H8.500V-25H14V-8.500Z"/><path class="h" d="M-4 28V19.500A4 4 0 0 1 4 19.500V28Z"/><path class="c" d="M0 -2V5M-10 -13H10M-7 11H-3M3 8H7"/>`,
+    // крепость
+    `<path d="M-28 27V-11H-24V-7H-20V-11H-16V27Z"/><path d="M28 27V-11H24V-7H20V-11H16V27Z"/><path d="M-14.500 27V2H-10V6H-5V2H5V6H10V2H14.500V27Z"/><path class="h" d="M-5 27V17.500A5 5 0 0 1 5 17.500V27Z"/><path class="c" d="M-22 0V6M22 0V6"/><path d="M-22.700 -13V-27L-12 -23L-21.300 -19V-13Z"/>`,
+    // маяк
+    `<path d="M-8.500 25L-5.500 -7H5.500L8.500 25Z"/><path d="M-9.500 -8.500V-11.500H9.500V-8.500Z"/><path d="M-5 -13V-20H5V-13Z"/><path d="M-6.500 -21.500Q0 -29.500 6.500 -21.500Z"/><path d="M9 -17.500L30 -24V-9Z"/><path d="M-9 -17.500L-30 -24V-9Z"/><path d="M-24 28.500Q-14 21.500 0 23.500T24 28.500Z"/><path class="c" d="M-6.300 3L6 -1.500M-7.300 13.500L7 8"/>`,
+    // мельница
+    `<path d="M-10 28L-6.500 0Q0 -9 6.500 0L10 28Z"/>${[45, 135, 225, 315].map(blade).join('')}<circle class="h" cy="-4" r="2.600"/><path class="h" d="M-3 28V21.500A3 3 0 0 1 3 21.500V28Z"/>`,
+  ];
+
   // Звезда с мягкими лучами: бонусный жетон.
   const STAR = `<path stroke-linejoin="round" d="M${range(0, 9, 1).map(i => { const a = (i * 36 - 90) * Math.PI / 180, r = i % 2 ? 5.2 : 11; return `${f(Math.cos(a) * r)} ${f(Math.sin(a) * r + .8)}`; }).join('L')}Z"/>`;
   const defs = `
@@ -98,6 +115,8 @@
     <linearGradient id="dome" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".24"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".26"/></linearGradient>
     ${Object.keys(TONE).map(k => `<g id="land-${k}">${land(k)}</g>`).join('')}
     ${Object.entries(FAUNA).map(([k, v]) => `<g id="fauna-${k}" class="fauna">${v}</g>`).join('')}
+    <clipPath id="plaque"><rect x="-26" y="-26" width="52" height="52" rx="9"/></clipPath>
+    ${MARKS.map((m, t) => `<g id="mark-${t}" class="fauna">${m}</g>`).join('')}
     <g id="star">${STAR}</g>`;
 
   const E = window.Engine, IVORY = '#fbf8ef';
@@ -111,6 +130,15 @@
       `<circle r="28" fill="${c}"/><circle r="28" fill="url(#dome)"/><circle r="28" fill="none" stroke="#0d1715" stroke-opacity=".45" stroke-width="1.3"/>` +
       `<g clip-path="url(#disc)">${art(1.6, '#0d171566', 'transparent')}${art(0, IVORY, c)}</g></g>`;
   };
+  // Веха: квадратная табличка, чтобы не путать с круглыми фишками. Тон глубже, чем у ландшафта.
+  const mark = (t, r, x = 0, y = 0) => {
+    const c = MARK_TONE[t], art = (dy, g, d) => `<use href="#mark-${t}" transform="translate(0 ${dy}) scale(.76)" style="--g:${g};--d:${d}"/>`;
+    const box = (n, dy, rx, more) => `<rect x="${-n}" y="${-n + dy}" width="${n * 2}" height="${n * 2}" rx="${rx}" ${more}/>`;
+    return `<g ${at(x, y, r / 32)}>${box(30.5, 6, 13, 'fill="#0d1715" opacity=".16"')}${box(30.3, 4.4, 13, 'fill="#0d1715" opacity=".3"')}` +
+      box(29.5, 2.8, 12, 'fill="#b9ae93" stroke="#1a2724" stroke-width="1.6"') + box(29.5, 0, 12, 'fill="url(#rimlight)" stroke="#1a2724" stroke-width="1.2"') +
+      box(26, 0, 9, `fill="${c}"`) + box(26, 0, 9, 'fill="url(#dome)"') + box(26, 0, 9, 'fill="none" stroke="#0d1715" stroke-opacity=".45" stroke-width="1.3"') +
+      `<g clip-path="url(#plaque)">${art(1.5, '#0d171566', 'transparent')}${art(0, IVORY, c)}</g></g>`;
+  };
   // Отметка на тайле: светлый кружок с цветным силуэтом. Обратна фишке, чтобы их не путать.
   const hint = (a, r, x = 0, y = 0) => {
     const n = E.ANIMALS[a];
@@ -119,16 +147,17 @@
   const star = (x, y, k) => `<g ${at(x, y, k)}><use href="#star" fill="#c98a12" stroke="${IVORY}" stroke-width="5" paint-order="stroke"/></g>`;
 
   // Клетка: ландшафты по повороту, сверху отметки животных или поставленная фишка.
-  function cell(id, rot, placed = null, fx = '') {
+  function cell(id, rot, placed = null, fx = '', veha) {
     const t = E.tile(id), n = t.animals.length;
     const parts = t.terr.length === 1 ? `<use href="#land-${E.TERRAINS[t.terr[0]]}"/>`
       : t.terr.map((x, i) => `<use href="#land-${E.TERRAINS[x]}" clip-path="url(#half${(rot + i * 3) % 6})"/>`).join('');
     const a = V[(8 - rot) % 6], b = V[(11 - rot) % 6];
     const seam = t.terr.length === 1 ? '' : `<path class="seam" d="M${a.map(f).join(' ')}L${b.map(f).join(' ')}"/>`;
     const spots = n === 1 ? [[0, t.key ? -4 : 0]] : n === 2 ? [[-15, 0], [15, 0]] : [[0, -16], [-15.500, 11], [15.500, 11]];
-    const mark = placed !== null ? `<g class="chip">${token(placed, 31, 0, -1)}</g>`
+    const top = veha !== undefined ? `<g class="chip">${mark(veha, 31, 0, -1)}</g>`
+      : placed !== null ? `<g class="chip">${token(placed, 31, 0, -1)}</g>`
       : t.animals.map((x, i) => hint(x, n === 1 ? 17 : 13.500, ...spots[i])).join('') + (t.key ? star(0, 28, .95) : '');
-    return `<g class="body ${fx}"><g class="land" clip-path="url(#hexclip)">${parts}${seam}</g>${mark}</g>`;
+    return `<g class="body ${fx}"><g class="land" clip-path="url(#hexclip)">${parts}${seam}</g>${top}</g>`;
   }
   const edge = `<path class="edge" d="${HEX}" transform="translate(0 4)"/>`;
 
@@ -155,6 +184,7 @@
   const pic = (inner, box, cls) => `<svg class="${cls}" viewBox="${box}" aria-hidden="true">${inner}</svg>`;
   window.Art = {
     S, W, HEX, hex, color: a => COLOR[E.ANIMALS[a]], centre, cell, token, hint, edge, defs, contours, ridgeline,
+    mark: (t, cls = 'ico') => pic(mark(t, 32), '-34 -34 68 74', cls),
     animal: (a, cls = 'ico') => pic(token(a, 32), '-34 -34 68 74', cls),
     land: (t, cls = 'ico') => pic(`<use href="#land-${E.TERRAINS[t]}" clip-path="url(#hexclip)"/>`, '-44 -50 88 100', cls),
     star: (cls = 'ico') => pic('<use href="#star" fill="currentColor" stroke="currentColor" stroke-width="1.5"/>', '-12 -12 24 24', cls),

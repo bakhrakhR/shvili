@@ -14,7 +14,7 @@ create table if not exists public.shvil_rooms (
 
 create table if not exists public.shvil_players (
   code  text not null references public.shvil_rooms on delete cascade,
-  seat  int  not null check (seat between 0 and 3),
+  seat  int  not null check (seat between 0 and 5),
   name  text not null,
   token text not null unique,
   primary key (code, seat)
@@ -29,6 +29,10 @@ create table if not exists public.shvil_events (
   at     timestamptz not null default clock_timestamp(),
   primary key (code, idx)
 );
+
+-- Раньше мест было четыре, с дополнением их шесть.
+alter table public.shvil_players drop constraint if exists shvil_players_seat_check;
+alter table public.shvil_players add constraint shvil_players_seat_check check (seat between 0 and 5);
 
 alter table public.shvil_rooms   enable row level security;
 alter table public.shvil_players enable row level security;
@@ -88,7 +92,7 @@ begin
   if r.code is null then raise exception 'room'; end if;
   if r.started then raise exception 'started'; end if;
   select count(*) into s from public.shvil_players where code = r.code;
-  if s > 3 then raise exception 'full'; end if;
+  if s > 5 then raise exception 'full'; end if;
   insert into public.shvil_players values (r.code, s, n, t);
   update public.shvil_rooms set touched_at = now() where code = r.code;
   return jsonb_build_object('code', r.code, 'seat', s, 'token', t);
