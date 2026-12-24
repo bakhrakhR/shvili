@@ -10,6 +10,10 @@
   --ongo: light-dark(#f7f8f4, #17231f);
   --go2: light-dark(#17372f, #eef4ea);
   --mark: light-dark(#143c35, #f3efe0);
+  --call: light-dark(#f2bd4e, #e9b64c); /* янтарный значит одно: чей сейчас ход */
+  --oncall: #1f2d2a;
+  --here: light-dark(#2e9450, #4fc97c);
+  --away: light-dark(#cf3420, #ff6b54);
   --edge: light-dark(#8b9890, #0b1210);
   --serif: Alegreya, "Palatino Linotype", Georgia, serif;
   --ease: cubic-bezier(.22, .8, .3, 1);
@@ -21,6 +25,7 @@
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .45s }
 * { box-sizing: border-box; min-width: 0 }
 [hidden] { display: none !important }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap } /* только для чтения вслух */
 html, body { height: 100%; margin: 0 }
 body { background: var(--paper); color: var(--ink); font: 400 18px/1.45 "Alegreya Sans", "Gill Sans", Calibri, sans-serif; overflow-x: clip; -webkit-tap-highlight-color: transparent }
 h1, h2, h3, p { margin: 0 }
@@ -147,18 +152,42 @@ summary .ico { width: 34px; height: 37px }
 
 /* Игра */
 [data-screen=game] { overflow: hidden }
-[data-screen=game] #game { display: grid; height: 100%; height: 100dvh; grid-template: "top" auto "chips" auto "stage" minmax(0, 1fr) "market" auto "action" auto / minmax(0, 1fr); animation: fade .4s var(--ease) }
+[data-screen=game] #game { display: grid; height: 100%; height: 100dvh; grid-template: "top" auto "chips" auto "stage" minmax(0, 1fr) "turn" auto "market" auto "action" auto / minmax(0, 1fr); animation: fade .4s var(--ease) }
 .top { grid-area: top; display: flex; align-items: center; gap: 4px; padding: 2px 6px 0 14px; background: var(--panel) }
 .top button { min-height: 44px; padding: 6px 9px; border: 0; font-size: 17px }
 .top .logo { font: 500 23px/1 var(--serif); padding-left: 0 }
-#status { flex: 1; text-align: center; font-size: 17px; line-height: 1.15; color: var(--soft) }
+.top .gamma, .top #bell { margin-left: auto }
+.top #bell:not([hidden]) + .gamma { margin-left: 0 }
+#bell { width: 44px; padding: 0; display: grid; place-items: center; color: var(--soft) }
+#bell .ui { width: 23px; height: 23px }
+#bell.on { color: light-dark(#a8700a, #e9b64c) }
+#bell.on .ui path { fill: currentColor }
+
+/* Чей ход: полоса между полем и рядом */
+#turn { grid-area: turn; position: relative; z-index: 1; background: var(--paper); border-top: 1px solid var(--line); color: var(--soft); transition: background-color .3s, color .3s }
+#status { display: flex; align-items: baseline; justify-content: center; flex-wrap: wrap; gap: 0 9px; min-height: 34px; padding: 4px 12px; font-size: 17px; line-height: 26px }
+#status .whose { font-size: 19px; color: var(--ink); font-weight: 500; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#turn.mine { background: var(--call); border-color: var(--call); color: var(--oncall) }
+#turn.mine .whose { font: 500 27px/34px var(--serif); color: inherit }
+#turn.nudge { animation: nudge .5s ease-in-out 3 alternate }
+#status .gone { color: var(--ink) }
+.here { display: inline-block; flex: none; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; background: var(--here); transition: background-color .3s }
+.here.off { background: var(--away) }
+#call { position: absolute; inset: 0; margin: auto; width: max-content; height: max-content; padding: 12px 34px 16px; border-radius: 18px; background: var(--call); color: var(--oncall); font: 500 clamp(38px, 11vw, 60px)/1.1 var(--serif); box-shadow: 0 10px 34px #0005; pointer-events: none; visibility: hidden }
+#call.on { visibility: visible; animation: call 2s var(--ease) both }
+#sideBtn { display: none }
 #chips { grid-area: chips; display: flex; gap: 2px; padding: 0 10px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto }
 #chips button { flex: 1 1 0; min-width: 70px; min-height: 48px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 8px; padding: 3px 5px 5px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--soft); font-size: 16px }
 #chips b { flex: 1 0 100%; font-size: 16px; line-height: 1.2; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 #chips button:only-child b { flex: none }
 #chips .on { color: var(--ink); border-bottom-color: var(--ink) }
 #chips .on b { font-weight: 500 }
-#chips .turn b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 6px 2px 0; border-radius: 50%; background: #c23b22 }
+#chips .turn, #chips .turn .n { background: var(--call); color: var(--oncall) }
+#chips .turn b { font-weight: 700 }
+#chips .turn.on { border-bottom-color: var(--ink) }
+#chips .turn .d { color: var(--oncall) }
+#chips .here { width: 9px; height: 9px; margin: 0 5px 1px 0 }
+#chips .turn .here, .plate.turn .here { box-shadow: 0 0 0 2px #fffc; stroke: #fff; stroke-width: 2 }
 #chips .tbl { flex: none; min-width: 74px; position: sticky; left: -10px; z-index: 1; background: var(--panel); border-right: 1px solid var(--line); row-gap: 1px }
 #chips .tbl .ui { width: 21px; height: 21px; stroke-width: 1.5 }
 #chips .tbl b { font-size: 15px; line-height: 1 }
@@ -211,7 +240,7 @@ summary .ico { width: 34px; height: 37px }
 /* Весь стол */
 .park { cursor: pointer }
 .mat { fill: light-dark(#f7f8f4b8, #202b28cc); stroke: var(--line); stroke-width: 1 }
-.park.turn .mat { stroke: var(--mark); stroke-width: 2 }
+.park.turn .mat { stroke: var(--call); stroke-width: 5 }
 .park:focus-visible .mat { stroke: var(--mark); stroke-width: 3 }
 @media (hover: hover) { .park:hover .mat { fill: var(--panel) } }
 .park.out > g:not(.plate) { opacity: .45 }
@@ -220,13 +249,13 @@ summary .ico { width: 34px; height: 37px }
 .plate .pn { font: 500 19px var(--serif) }
 .plate .ps { font-size: 16px; fill: light-dark(#a8700a, #e6b552) }
 .plate use { fill: light-dark(#a8700a, #e6b552) }
-.plate.turn rect { fill: var(--go); stroke: none }
-.plate.turn text { fill: var(--ongo) }
-.plate.turn .ps, .plate.turn use { fill: light-dark(#f0cd7e, #8a5a05) }
-.plate .dot { fill: light-dark(#f08a72, #c23b22) }
+.plate.turn rect { fill: var(--call); stroke: none }
+.plate.turn :is(text, .ps, use) { fill: var(--oncall) }
+.plate .here { fill: var(--here) }
+.plate .here.off { fill: var(--away) }
 .plate.out text { text-decoration: line-through }
 
-#market { grid-area: market; position: relative; display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 104px)); justify-content: center; gap: 4px clamp(4px, 3vw, 28px); padding: 16px 10px 4px; background: var(--panel); border-top: 1px solid var(--line) }
+#market { grid-area: market; position: relative; display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 104px)); justify-content: center; gap: 4px clamp(4px, 3vw, 28px); padding: 12px 10px 4px; background: var(--panel) }
 .pair { position: relative; display: grid; justify-items: center; padding-bottom: 34px; transition: transform .25s var(--ease) }
 .pair button { border: 0; padding: 0; background: none; opacity: 1 }
 .pair .t { width: 100%; max-width: 86px; line-height: 0; min-height: 0; border-radius: 16px }
@@ -295,6 +324,12 @@ article.flat { grid-template-columns: minmax(0, 1fr) auto }
 article.flat p { grid-column: 1 / -1; font-size: 17px }
 
 #sheet { width: min(620px, 100vw); max-width: none; max-height: 90vh; max-height: 90dvh; margin: auto auto 0; padding: 0; border: 0; border-radius: 18px 18px 0 0; background: var(--panel); color: var(--ink); overflow: hidden }
+#lobbyBell:empty { display: none }
+#lobbyBell { margin-top: 14px }
+#lobbyBell button { display: inline-flex; align-items: center; gap: 8px }
+#lobbyBell .note { display: flex; align-items: center; gap: 6px }
+#lobbyBell .ui, #action .ui { width: 20px; height: 20px }
+.how-to { margin: 12px 0; padding-left: 24px; display: grid; gap: 8px }
 #sheet[open] { display: flex; flex-direction: column; animation: sheet .38s var(--ease) }
 #sheet::backdrop { background: #0f1a1799; animation: fade .3s }
 #sheet > header { display: flex; justify-content: space-between; align-items: center; padding: 10px 8px 6px 20px; border-bottom: 1px solid var(--line) }
@@ -323,6 +358,8 @@ td small { color: var(--soft); font-size: 15px }
 #fresh[hidden] { display: none }
 
 @keyframes fade { from { opacity: 0 } }
+@keyframes call { 0% { opacity: 0; transform: scale(.7) } 14%, 72% { opacity: 1; transform: none } 100% { opacity: 0; transform: translateY(60px) scale(.8) } }
+@keyframes nudge { to { background-color: light-dark(#ffdf96, #ffd988) } }
 @keyframes veil { from { opacity: 0 } }
 @keyframes pulse { to { stroke-opacity: .3 } }
 @keyframes settle { from { opacity: 0; transform: translateY(-16px) scale(1.12) } }
@@ -344,10 +381,17 @@ td small { color: var(--soft); font-size: 15px }
 @media (min-width: 620px) { .opts { grid-template-columns: repeat(4, 1fr) } }
 @media (max-width: 380px) { #action button { padding-inline: 12px } #action .turn { width: 46px; padding: 0 } }
 @media (min-width: 1000px) {
-  [data-screen=game] #game { grid-template: "top top" auto "chips side" auto "stage side" minmax(0, 1fr) "market side" auto "action side" auto / minmax(0, 1fr) 384px }
+  [data-screen=game] #game { grid-template: "top top" auto "chips side" auto "stage side" minmax(0, 1fr) "turn side" auto "market side" auto "action side" auto / minmax(0, 1fr) 384px }
+  [data-screen=game] #game[data-side=off] { grid-template-columns: minmax(0, 1fr) 0 }
+  [data-side=off] #side { display: none }
+  #sideBtn { grid-area: stage; justify-self: end; align-self: start; z-index: 2; display: inline-flex; align-items: center; gap: 4px; margin-top: 12px; min-width: 34px; min-height: 48px; padding: 0 6px; border-color: var(--line); border-right: 0; border-radius: 12px 0 0 12px; background: var(--panel); font-size: 17px }
+  #sideBtn:has(span) { padding: 0 14px 0 8px }
+  #sideBtn:not(:disabled):active { transform: none }
   .top { padding: 6px 20px; border-bottom: 1px solid var(--line) }
   .top .logo { font-size: 28px }
-  #status { text-align: left; padding-left: 18px; font-size: 19px }
+  #status { min-height: 42px; padding-block: 8px; font-size: 19px }
+  #status .whose { font-size: 22px }
+  #turn.mine .whose { font-size: 31px }
   .cardsBtn { display: none }
   #chips { padding: 0 20px }
   #chips button { flex: 0 1 170px }
@@ -356,15 +400,19 @@ td small { color: var(--soft); font-size: 15px }
   .who { padding-bottom: 14px }
   #sheet { margin: auto; border-radius: 18px }
 }
-@media (max-width: 699px) { /* узкая шапка: чей ход и номер хода друг под другом */
-  #status { font-size: 15px }
-  #status span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+@media (max-width: 699px) { /* узкая шапка */
   .top { gap: 2px }
   .top button { padding-inline: 6px }
   .top .gamma { margin-right: 2px }
 }
+@media (max-width: 699px) and (max-height: 720px) { /* невысокий телефон: больше места полю */
+  #status { min-height: 30px; padding-block: 2px }
+  #turn.mine .whose { font-size: 23px; line-height: 28px }
+  #action { min-height: 122px }
+}
 @media (max-width: 999px) and (max-height: 520px) { /* телефон боком */
-  [data-screen=game] #game { grid-template: "top top" auto "chips market" auto "stage market" minmax(0, 1fr) "stage action" auto / minmax(0, 1fr) 300px }
+  [data-screen=game] #game { grid-template: "top top" auto "chips turn" auto "stage market" minmax(0, 1fr) "stage action" auto / minmax(0, 1fr) 300px }
+  #turn { display: grid; align-items: center; border-left: 1px solid var(--line) }
   #market { align-content: center; gap: 4px; border-left: 1px solid var(--line) }
   .pair .f { width: 40px; height: 40px; left: calc(50% - 20px) }
   .pair .f .ico { width: 40px; height: 43px }

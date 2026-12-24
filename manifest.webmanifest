@@ -1,0 +1,13 @@
+{
+  "name": "Швиль",
+  "short_name": "Швиль",
+  "description": "Настольная игра о природе Израиля",
+  "lang": "ru",
+  "display": "standalone",
+  "background_color": "#e9ece5",
+  "theme_color": "#e9ece5",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

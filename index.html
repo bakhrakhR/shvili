@@ -8,8 +8,11 @@
 <meta name="theme-color" content="#e9ece5">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-50 -50 100 100'%3E%3Cpath d='M0-48L42-24V24L0 48L-42 24V-24Z' fill='%23dcc39a'/%3E%3Cpath d='M42-24V24L0 48L-42 24Z' fill='%23234a43'/%3E%3C/svg%3E">
 <script>try { const g = JSON.parse(localStorage.getItem('shvil.gamma')); if (g) document.documentElement.dataset.gamma = g; } catch { /* останется тема системы */ }</script>
-<link rel="stylesheet" href="fonts.css?v=12">
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="fonts.css?v=13">
+<link rel="stylesheet" href="style.css?v=13">
 </head>
 <body data-screen="home">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="defs"></defs></svg>
@@ -31,8 +34,8 @@
     </form>
     <form id="joinForm">
       <h2>Есть код комнаты</h2>
-      <label for="joinCode">Код из пяти знаков</label>
-      <input id="joinCode" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+      <label for="joinCode">Код из пяти знаков или личная ссылка</label>
+      <input id="joinCode" maxlength="300" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
       <button type="submit">Войти</button>
     </form>
     <div>
@@ -59,6 +62,7 @@
     </form>
     <h2>Игроки</h2>
     <ol id="lobbyPlayers"></ol>
+    <div class="btns" id="lobbyBell"></div>
     <div id="hostBox"><h2>Цели партии</h2><div id="lobbyMode"></div>
       <div class="startbar"><button class="main" id="startBtn" type="button">Начать партию</button></div></div>
     <p class="note" id="lobbyNote"></p>
@@ -69,7 +73,7 @@
 <section id="game" class="screen">
   <header class="top">
     <button class="logo" type="button" data-home aria-label="На главную">Швиль</button>
-    <p id="status" aria-live="polite"></p>
+    <button type="button" id="bell" data-act="bell"></button>
     <label class="gamma"><input type="checkbox" role="switch" aria-label="Тёмная тема" data-gamma-switch></label>
     <button type="button" class="cardsBtn" data-sheet="cards">Цели</button>
     <button type="button" data-sheet="rules">Правила</button>
@@ -80,7 +84,10 @@
     <svg id="board" role="group" aria-label="Карта игрока"><g id="world"></g></svg>
     <div class="zoom"><button type="button" id="zin" aria-label="Приблизить"></button><button type="button" id="zout" aria-label="Отдалить"></button><button type="button" id="zfit" aria-label="Показать всю карту"></button></div>
     <p id="boardNote"></p>
+    <div id="call" aria-hidden="true">Ваш ход</div>
   </div>
+  <button type="button" id="sideBtn" aria-controls="side"></button>
+  <div id="turn"><p id="status" aria-live="polite"></p></div>
   <div id="market" aria-label="Общий ряд"></div>
   <div id="action"></div>
   <aside id="side" aria-label="Карты подсчёта"></aside>
@@ -92,10 +99,11 @@
 
 <script>if (!window.CSS || !CSS.supports('color', 'light-dark(#000,#fff)')) document.body.insertAdjacentHTML('afterbegin', '<p style="margin:0;padding:14px 20px;background:#7c1f2c;color:#fff;font:18px/1.4 sans-serif">Браузер слишком старый, игра будет выглядеть неправильно. Нужны Safari 17.5, Chrome 123 или новее.</p>');</script>
 <script src="config.js"></script>
-<script src="engine.js?v=12"></script>
-<script src="art.js?v=12"></script>
-<script src="texts.js?v=12"></script>
-<script src="net.js?v=12"></script>
-<script src="app.js?v=12"></script>
+<script src="engine.js?v=13"></script>
+<script src="art.js?v=13"></script>
+<script src="texts.js?v=13"></script>
+<script src="net.js?v=13"></script>
+<script src="bell.js?v=13"></script>
+<script src="app.js?v=13"></script>
 </body>
 </html>

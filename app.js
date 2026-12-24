@@ -1,7 +1,7 @@
 /* Швиль — экраны, ввод и синхронизация. Состояние партии всегда выводится из журнала событий. */
 (function () {
   'use strict';
-  const { Engine: E, Art, Texts: X, Net } = window;
+  const { Engine: E, Art, Texts: X, Net, Bell } = window;
   const $ = id => document.getElementById(id);
   const version = new URLSearchParams(((document.currentScript || {}).src || '').split('?')[1]).get('v');
   const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -53,6 +53,12 @@
     return s.row;
   }
   const name = seat => room.local ? 'Вы' : room.names[seat] || 'Игрок ' + (seat + 1);
+
+  // В сети ли игрок. undefined, если неизвестно: соло, нет связи или в базе прежний supabase.sql.
+  const HERE_SEC = 25;
+  const here = i => !room || room.local || !room.seen ? undefined : i === room.seat ? !room.offline : room.offline || room.seen[i] == null ? undefined : room.seen[i] < HERE_SEC;
+  const dot = i => { const h = here(i); return h === undefined ? '' : `<i class="here ${h ? 'on' : 'off'}" role="img" aria-label="${h ? 'в сети' : 'не в сети'}" title="${h ? 'В сети' : 'Не в сети'}"></i>`; };
+  const crowd = r => r.names.map((_, i) => here(i)).join(); // чтобы заметить перемену
 
   let toastTimer = 0;
   function toast(text) {
@@ -148,6 +154,7 @@
     if (stamp !== seenMoves) try { changed(s, stamp); } catch (e) { setTimeout(() => { throw e; }); }
     show('game');
     render();
+    callMe(begun);
     clearTimeout(backTimer);
     if (!s.over && myTurn() && view !== room.seat) { // дать увидеть ход соперника и вернуться к своей карте
       backTimer = setTimeout(() => { if (room && myTurn() && draft.step === 'pick') { view = room.seat; cam.auto = true; render(); } }, 1500);
@@ -156,6 +163,59 @@
       shownOver = stamp;
       setTimeout(() => { if (room && S() && S().over) openSheet('results'); }, first0 || still.matches ? 0 : 1100);
     }
+  }
+
+  /* ---------- Чей ход: не заметить нельзя ---------- */
+
+  // Один раз на каждый свой ход: крупная надпись на поле. Если игрок замер, через полминуты ещё раз, не больше трёх раз.
+  let called = '', rung = '', touched = 0, again = 0;
+  const callKey = begun => [room.code, begun, S().phase, S().players[room.seat].turns].join('|');
+  function callMe(begun) {
+    if (!myTurn() || S().solo) return;
+    const key = callKey(begun);
+    if (document.hidden) {
+      if (key !== rung && Bell.state() === 'on' && room.bell !== 'push') { rung = key; Bell.ring(room.code); }
+      return;
+    }
+    if (key === called) return;
+    called = key; again = 3;
+    if (Bell.state() !== 'none') Bell.hush(room.code);
+    shout();
+    if (Bell.state() === 'on' && navigator.vibrate) navigator.vibrate(180);
+  }
+  function shout() {
+    const el = $('call');
+    touched = Date.now();
+    el.classList.remove('on'); $('turn').classList.remove('nudge');
+    void el.offsetWidth; // перезапустить анимацию
+    el.classList.add('on'); $('turn').classList.add('nudge');
+    clearTimeout(shout.timer);
+    shout.timer = setTimeout(quiet, 2000);
+  }
+  const quiet = () => { $('call').classList.remove('on'); $('turn').classList.remove('nudge'); };
+  setInterval(() => {
+    if (!again || document.hidden || !myTurn() || S().solo || $('sheet').open || Date.now() - touched < 30e3) return;
+    again--;
+    shout();
+  }, 3000);
+  for (const ev of ['pointerdown', 'keydown', 'wheel']) window.addEventListener(ev, () => { touched = Date.now(); quiet(); }, { capture: true, passive: true });
+
+  // Колокольчик в шапке, в комнате и под рядом, пока ходят другие.
+  const BELL = { on: ['bell', 'Уведомления о ходе включены'], off: ['bellOff', 'Позвать, когда мой ход'] };
+  function renderBell() {
+    const on = Bell.state() === 'on', show = !!room && !room.local && room.seat >= 0, [icon, label] = BELL[on ? 'on' : 'off'];
+    $('bell').hidden = !show;
+    paint($('bell'), Art[icon]);
+    $('bell').setAttribute('aria-label', label); $('bell').title = label;
+    $('bell').classList.toggle('on', on);
+    paint($('lobbyBell'), show && !on ? btn('bell', Art.bellOff + 'Уведомить, когда мой ход') : show ? `<p class="note">${Art.bell} Уведомим, когда подойдёт ваш ход.</p>` : '');
+  }
+  async function attachBell(tell) { // подписать это устройство на открытую комнату
+    const r = room, how = await Bell.attach(r);
+    if (room !== r || !r) return;
+    r.bell = how;
+    if (tell && how) toast(how === 'push' ? 'Готово. Позовём, даже если игра закрыта.' : 'Готово. Позовём, пока вкладка с игрой открыта.');
+    renderBell();
   }
 
   // Почему действие сейчас невозможно. Пусто, если можно.
@@ -176,6 +236,7 @@
       if (p) { p.textContent = 'Отправляю, связь медленная'; painted.delete($('action')); }
     }, 900);
     if (S()) render(); else if (!r.local) renderLobby();
+    const had = S() && !S().over ? S().turn : null; // чей ход был до действия
     const was = S() ? acts() : -1; // повтор возможен, только если моё действие ещё не записано
     for (let again = 3; again >= 0; again--) try {
       if (r.local) {
@@ -197,16 +258,18 @@
     }
     clearTimeout(slow);
     if (busy === job) busy = false;
+    const s = r.state;
+    if (r.push && s && !s.over && s.turn !== r.seat && s.turn !== had) Net.poke(r.code, r.token, s.turn, r.events.length - 1);
     if (room !== r) return;
     if (S()) afterEvents(); else if (room) renderLobby();
   }
 
   async function pull() {
-    const r = room, data = await Net.get(r.code, r.events.length);
+    const r = room, data = await Net.get(r.code, r.events.length, document.hidden ? null : r.token); // спрятанная вкладка: игрока за столом нет
     if (room !== r) return;
     if (!data) throw Object.assign(new Error('room'), { code: 'room' });
     r.names = data.players; r.started = data.started; r.skew = data.now - Date.now();
-    r.offline = false;
+    r.offline = false; r.seen = data.seen; r.push = data.push;
     addEvents(data.events, r);
     note(r);
   }
@@ -226,7 +289,7 @@
     if (!room || room.local || room.closed) return;
     const wait = (!myTurn() ? 2000 : S().fast ? 4000 : 8000) * (document.hidden ? 5 : 1);
     timer = setTimeout(async () => {
-      const r = room, before = r && r.events.length, was = r && r.names.length + '|' + r.offline;
+      const r = room, before = r && r.events.length, was = r && crowd(r) + '|' + r.offline;
       try { if (!busy) await pull(); } catch (e) {
         if (r && e.code === 'room') return closed(r);
         if (room === r && r) r.offline = true;
@@ -235,18 +298,23 @@
       try {
         if (r.events.length !== before) afterEvents();
         else if (!S()) renderLobby();
-        else if (was !== r.names.length + '|' + r.offline || !myTurn()) renderBar();
+        else if (was !== crowd(r) + '|' + r.offline || !myTurn()) { renderBar(); if (atTable) renderPlates(); }
       } finally { loop(); }
     }, wait);
   }
   document.addEventListener('visibilitychange', () => {
     const r = room;
-    if (document.hidden || !r || r.local || r.closed) return;
+    if (!r || r.local || r.closed) return;
+    if (document.hidden) return leave(r);
     pull().then(() => S() ? afterEvents() : renderLobby()).catch(e => { if (e.code === 'room') closed(r); }).finally(loop);
   });
 
+  const leave = r => { if (r && !r.local && !r.closed && r.token) Net.away(r.code, r.token); }; // остальные увидят, что игрок вышел
+  window.addEventListener('pagehide', () => leave(room));
+
   /* ---------- Вход и комнаты ---------- */
 
+  const PLACE = /(?:^|[#\s])([A-Za-z0-9]{5})(?:-([0-9a-f]{64}))?\s*$/; // код комнаты, при личной ссылке ещё и ключ места
   const link = code => location.href.split('#')[0] + '#' + code;
   const remember = r => {
     const all = store.get('rooms', {});
@@ -265,6 +333,7 @@
 
   function reset() { visit++; busy = false; seenMoves = shownOver = -1; revealed = false; before = null; view = 0; atTable = toTable = false; cam.auto = true; draft = {}; }
   function enter(data) {
+    if (room && room.code !== data.code) leave(room);
     room = { local: false, code: data.code, token: data.token || null, seat: data.seat ?? -1, names: [], events: [], state: null, started: false, skew: 0 };
     reset();
     $('lobbyMode').innerHTML = '';
@@ -290,10 +359,12 @@
     if (S()) { if (room.seat < 0) toast('Партия уже идёт, вы смотрите её как зритель.'); afterEvents(); }
     else renderLobby();
     loop();
+    attachBell();
   }
 
   function goHome(message) {
     clearTimeout(timer);
+    leave(room);
     room = null; busy = false; visit++;
     setHash('');
     if ($('sheet').open) $('sheet').close();
@@ -305,6 +376,7 @@
     show('home');
     $('myName').value ||= store.get('name', '');
     $('soloGo').hidden = !store.get('solo', null);
+    if (Bell.home && !Object.keys(store.get('rooms', {})).length) $('joinForm').parentNode.prepend($('joinForm')); // у иконки на iPhone своя память: сначала войти в комнату
     const note = Net.isSecret ? 'В config.js вставлен секретный ключ. Замените его публичным: секретный открывает всю базу.'
       : 'Комнаты заработают после подключения базы. Соло доступно уже сейчас.';
     $('onlineNote').textContent = note;
@@ -424,7 +496,7 @@
     $('linkText').value = link(room.code);
     $('nameForm').hidden = joined;
     if (!joined && !room.asked) { room.asked = true; $('guestName').value ||= store.get('name', ''); } // подставляем один раз, дальше поле ваше
-    paint($('lobbyPlayers'), room.names.map((n, i) => `<li>${esc(n)}${i === room.seat ? ' <small>это вы</small>' : i === 0 ? ' <small>ведёт комнату</small>' : ''}</li>`).join('') +
+    paint($('lobbyPlayers'), room.names.map((n, i) => `<li>${dot(i)}${esc(n)}${i === room.seat ? ' <small>это вы</small>' : i === 0 ? ' <small>ведёт комнату</small>' : ''}</li>`).join('') +
       (room.names.length < 6 ? `<li class="empty">${room.names.length < 4 ? 'Свободное место' : 'Есть ещё место, с дополнением «Вехи»'}</li>` : ''));
     $('hostBox').hidden = $('lobbyClose').hidden = !host;
     if (host && !$('lobbyMode').firstChild) $('lobbyMode').innerHTML = modeForm('lm');
@@ -435,6 +507,7 @@
       add.disabled = many;
       $('lm').querySelector('.many').hidden = !many;
     }
+    renderBell();
     $('startBtn').disabled = busy || room.names.length < 2;
     $('lobbyNote').textContent = room.offline ? 'Нет связи, пробую снова.' : host ? (room.names.length < 2 ? 'Отправьте ссылку: для начала нужен ещё один игрок.' : '')
       : joined ? `${name(0)} выбирает правила и начинает партию.` : '';
@@ -453,10 +526,15 @@
     try {
       const made = await Net.create(n);
       if (visit !== v) { remember(made); return; } // пока ждали, открыли другое: комната останется в списке
-      enter(made); room.names = [n]; renderLobby(); loop();
+      enter(made); room.names = [n]; renderLobby(); loop(); attachBell();
     } catch (err) { if (visit === v) fail(err); } finally { waiting(e.target, false); }
   };
-  $('joinForm').onsubmit = e => { e.preventDefault(); store.set('name', $('myName').value.trim()); openRoom($('joinCode').value.trim()); };
+  $('joinForm').onsubmit = e => { e.preventDefault(); store.set('name', $('myName').value.trim());
+    const m = PLACE.exec($('joinCode').value);
+    if (!m) return toast('Код состоит из пяти букв и цифр.');
+    $('joinCode').value = '';
+    if (m[2]) takeSeat(m[1].toUpperCase(), m[2]); else openRoom(m[1]);
+  };
   $('nameForm').onsubmit = async e => {
     e.preventDefault();
     if (e.target.dataset.wait) return;
@@ -477,7 +555,7 @@
     } finally { waiting(e.target, false); }
     if (visit !== v) return;
     if (S()) afterEvents(); else renderLobby();
-    loop();
+    loop(); attachBell();
   };
   $('startBtn').onclick = () => send(readMode('lm'));
   async function copy(text, done) {
@@ -593,23 +671,30 @@
   function plateHtml(s, sc, p) {
     const f = '"Alegreya Sans", "Gill Sans", Calibri, sans-serif', turn = !s.over && p.seat === s.turn, pl = s.players[p.seat];
     const star = String(pl.drops), pts = counting() ? String(sc.rows[p.seat].total) : '';
+    const h = pl.out ? undefined : here(p.seat);
     const starW = measure(star, '500 16px ' + f), ptsW = pts ? measure(pts, '500 19px Alegreya, serif') + 10 : 0;
-    const rest = 10 + (turn ? 13 : 0) + 9 + 18 + starW + ptsW + 11, fits = t => measure(t, '500 17px ' + f) + rest <= p.w - 8;
+    const rest = 10 + (h === undefined ? 0 : 15) + 9 + 18 + starW + ptsW + 11, fits = t => measure(t, '500 17px ' + f) + rest <= p.w - 8;
     let label = p.seat === room.seat ? 'Вы' : name(p.seat);
     if (!fits(label)) { while (label.length > 1 && !fits(label + '…')) label = label.slice(0, -1); label += '…'; }
     const nameW = measure(label, '500 17px ' + f), w = nameW + rest;
-    let x = 10 + (turn ? 13 : 0);
-    let html = `<rect width="${w.toFixed(1)}" height="28" rx="14"/>` + (turn ? '<circle class="dot" cx="14" cy="14" r="4"/>' : '') + `<text x="${x}" y="19.500">${esc(label)}</text>`;
+    let x = 10 + (h === undefined ? 0 : 15);
+    let html = `<rect width="${w.toFixed(1)}" height="28" rx="14"/>` + (h === undefined ? '' : `<circle class="here ${h ? 'on' : 'off'}" cx="15" cy="14" r="5"/>`) + `<text x="${x}" y="19.500">${esc(label)}</text>`;
     x += nameW + 9;
     if (pts) { html += `<text class="pn" x="${x.toFixed(1)}" y="20">${pts}</text>`; x += ptsW; }
     html += `<use href="#star" transform="translate(${(x + 7).toFixed(1)} 13.500) scale(.66)"/><text class="ps" x="${(x + 18).toFixed(1)}" y="19.500">${star}</text>`;
     return `<g class="plate ${turn ? 'turn' : ''} ${pl.out ? 'out' : ''}" transform="translate(${(p.x + (p.w - w) / 2).toFixed(1)} ${(p.y + 7).toFixed(1)})">${html}</g>`;
   }
+  let plates = []; // чтобы обновить таблички, не перерисовывая парки
+  function renderPlates() {
+    const s = S(), sc = E.score(s);
+    for (const p of plates) { const el = document.querySelector(`[data-park="${p.seat}"] .plate`), html = plateHtml(s, sc, p); if (el && el.outerHTML !== html) el.outerHTML = html; }
+  }
   const lastAt = (s, seat) => s.last && s.last.at && s.last.seat === seat ? s.last.at : null; // куда лёг последний тайл
   function renderTable() {
     const s = S(), box = $('stage').getBoundingClientRect(), sc = E.score(s);
     if (!box.width) return;
-    $('world').innerHTML = seating(s, box.width, box.height).map(p => {
+    plates = seating(s, box.width, box.height);
+    $('world').innerHTML = plates.map(p => {
       const pl = s.players[p.seat], last = lastAt(s, p.seat);
       return `<g class="park ${!s.over && p.seat === s.turn ? 'turn' : ''} ${pl.out ? 'out' : ''}" data-park="${p.seat}" role="button" tabindex="0" aria-label="Открыть парк: ${esc(p.seat === room.seat ? 'ваш' : name(p.seat))}">` +
         `<rect class="mat" x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" width="${p.w.toFixed(1)}" height="${p.h.toFixed(1)}" rx="16"/>` +
@@ -791,10 +876,11 @@
     if (s.over) {
       text = counting() ? 'Партия завершена' : 'Посчитайте очки и сверьтесь'; b = btn('results', counting() ? 'Итоги' : 'Показать итоги', 'main');
     } else if (!acting()) {
-      text = room.seat < 0 ? 'Вы зритель' : room.offline ? 'Нет связи, пробую снова' : `Ходит ${esc(name(s.turn))}`;
+      text = room.seat < 0 ? 'Вы зритель' : room.offline ? 'Нет связи, пробую снова' : here(s.turn) === false ? `${esc(name(s.turn))} сейчас не в сети` : 'Пока можно рассмотреть чужие парки';
       if (spareOpen()) b = spareBtn();
+      if (room.seat >= 0 && !s.players[room.seat].out && Bell.state() !== 'on') b += btn('bell', Art.bellOff + 'Позвать, когда мой ход');
       if (E.canDrop(s, room.seat, now())) {
-        text += '. Нет хода больше трёх минут'; b += btn('drop', 'Играть дальше без этого игрока');
+        text = `${esc(name(s.turn))} не ходит больше трёх минут`; b += btn('drop', 'Играть дальше без этого игрока');
       }
       if (room.seat >= 0 && s.players[room.seat].out) text = 'Остальные продолжили партию без вас';
     } else if (draft.step === 'pick' && draft.spare) {
@@ -896,6 +982,11 @@
     },
     closeGo: () => doClose(),
     closeNo: () => $('sheet').close(),
+    bell: () => {
+      if (Bell.state() !== 'off') return openSheet('bell');
+      Bell.enable().then(ok => { renderBell(); if (S()) renderBar(); if (ok) attachBell(true); else if (Bell.state() === 'denied') openSheet('bell'); }, () => toast('Браузер не дал включить уведомления.'));
+    },
+    bellOff: () => { $('sheet').close(); const r = room; Bell.disable(r).then(() => { if (r) r.bell = null; renderBell(); if (S()) renderBar(); }); },
     device: () => copy(link(room.code + '-' + room.token), 'Личная ссылка скопирована. Не пересылайте её: по ней ходят за вас.'),
   };
   document.addEventListener('click', e => {
@@ -942,9 +1033,13 @@
   let scrolled = '';
   function renderBar() {
     const s = S(), sc = E.score(s), turn = Math.min(s.turns, s.players[s.turn].turns + 1);
-    $('status').innerHTML = s.over ? 'Партия завершена' : `<span>${s.solo ? 'Соло' : myTurn() ? 'Ваш ход' : 'Ходит ' + esc(name(s.turn))},</span> <span>${s.phase ? 'подготовка' : `${turn} из ${s.turns}`}</span>`;
-    document.title = (myTurn() && !s.solo ? '● Ваш ход. ' : '') + 'Швиль';
-    paint($('chips'), (s.n > 1 ? `<button type="button" data-table class="tbl ${atTable ? 'on' : ''}">${Art.table}<b>Весь стол</b></button>` : '') + s.players.map((p, i) => `<button type="button" data-seat="${i}" class="${!atTable && i === view ? 'on' : ''} ${!s.over && i === s.turn ? 'turn' : ''} ${p.out ? 'out' : ''}"><b>${esc(name(i))}</b>${counting() ? `<span class="n">${sc.rows[i].total}</span>` : ''}<span class="d" aria-label="${stars(p.drops)}">${Art.star()}${p.drops}</span></button>`).join(''));
+    const mine = myTurn() && !s.solo;
+    if (!mine) quiet();
+    paint($('status'), s.over ? 'Партия завершена' : `<span class="whose">${s.solo ? 'Соло' : mine ? 'Ваш ход' : 'Ходит ' + esc(name(s.turn))}<i class="vh">,</i></span> <span>${s.phase ? 'подготовка' : `${turn} из ${s.turns}`}</span>${here(s.turn) === false ? ` <span class="gone">${dot(s.turn)}не в сети</span>` : ''}`);
+    $('turn').className = (s.solo ? 'solo' : s.over ? 'over' : mine ? 'mine' : 'other') + ($('turn').classList.contains('nudge') ? ' nudge' : '');
+    document.title = s.solo || s.over ? 'Швиль' : mine ? '● Ваш ход! Швиль' : `Ходит ${name(s.turn)}. Швиль`;
+    renderBell();
+    paint($('chips'), (s.n > 1 ? `<button type="button" data-table class="tbl ${atTable ? 'on' : ''}">${Art.table}<b>Весь стол</b></button>` : '') + s.players.map((p, i) => `<button type="button" data-seat="${i}" class="${!atTable && i === view ? 'on' : ''} ${!s.over && !s.solo && i === s.turn ? 'turn' : ''} ${p.out ? 'out' : ''}" ${!s.over && i === s.turn ? 'aria-description="сейчас ходит"' : ''}><b>${p.out ? '' : dot(i)}${esc(name(i))}</b>${counting() ? `<span class="n">${sc.rows[i].total}</span>` : ''}<span class="d" aria-label="${stars(p.drops)}">${Art.star()}${p.drops}</span></button>`).join(''));
     if (fx.scores && counting()) $('chips').querySelectorAll('.n').forEach((el, i) => {
       if (fx.scores[i] !== sc.rows[i].total) { el.classList.add('bump'); countTo(el, fx.scores[i], sc.rows[i].total); }
     });
@@ -956,6 +1051,17 @@
     }
     renderAction();
   }
+
+  // Цели справа на широком экране можно свернуть, поле займёт освободившееся место.
+  function renderSide() {
+    const off = store.get('side', true) === false;
+    $('game').dataset.side = off ? 'off' : 'on';
+    $('sideBtn').innerHTML = off ? Art.back + '<span>Цели</span>' : Art.ahead;
+    $('sideBtn').setAttribute('aria-expanded', !off);
+    $('sideBtn').setAttribute('aria-label', off ? 'Развернуть цели' : 'Свернуть цели');
+    $('sideBtn').title = off ? 'Развернуть цели' : 'Свернуть цели';
+  }
+  $('sideBtn').onclick = () => { store.set('side', store.get('side', true) === false); renderSide(); };
 
   function mini(ex) { // рисунок-пример к карте
     const cells = ex.split(' ').map(x => {
@@ -1024,6 +1130,16 @@
         (live ? '<p class="note">Число справа: сколько карта даёт прямо сейчас.</p>' : '')];
     },
     cards: () => ['Цели', cardsHtml()],
+    bell: () => {
+      const st = Bell.state(), seatLink = room && room.token ? btn('device', 'Скопировать личную ссылку') : '';
+      if (st === 'ios') return ['Уведомления на iPhone', `<p>На iPhone уведомления приходят только в игру с экрана «Домой». Это делается один раз.</p>
+        <ol class="how-to"><li>Откройте эту страницу в Safari и нажмите «Поделиться».</li><li>Выберите «На экран „Домой“», затем «Добавить».</li><li>Откройте Швиль с новой иконки и нажмите там колокольчик.</li></ol>
+        <p>Иконка запомнит ваше место в этой партии. Если вместо партии откроется главная, вставьте личную ссылку в поле «Есть код комнаты».</p><div class="btns">${seatLink}</div>
+        <p class="note">В следующие комнаты входите сразу из игры с экрана «Домой», по коду.</p>`];
+      if (st === 'none') return ['Уведомления', '<p>Этот браузер не умеет показывать уведомления. Если ссылка открыта внутри мессенджера, откройте её в Chrome, Safari или Firefox.</p>'];
+      if (st === 'denied') return ['Уведомления запрещены', '<p>Браузер запомнил запрет для этого сайта. Разрешите уведомления в настройках сайта (значок слева от адреса) или в настройках телефона, затем обновите страницу.</p>'];
+      return ['Уведомления включены', `<p>${room && room.bell === 'push' ? 'Позовём, когда подойдёт ваш ход, даже если игра закрыта.' : 'Позовём, когда подойдёт ваш ход, пока вкладка с игрой открыта.'} Если вы смотрите на стол, уведомления не приходят.</p><div class="btns">${btn('bellOff', 'Выключить')}</div>`];
+    },
     rules: () => ['Правила', X.RULES + (room && room.token ? `<h3>Другое устройство</h3><p>Чтобы продолжить свою партию на другом телефоне или компьютере, откройте там личную ссылку.</p><div class="btns">${btn('device', 'Скопировать личную ссылку')}</div>` : '')],
     results: () => ['Итоги', resultsHtml()],
     solo: () => ['Соло', (store.get('solo', null) ? '<p class="note">Сохранённая соло-партия будет заменена новой.</p>' : '') + modeForm('sm') + `<div class="startbar">${btn('soloGo', 'Начать', 'main')}</div>`],
@@ -1043,7 +1159,10 @@
     $('sheetBody').innerHTML = html;
     if (!d.open) d.showModal();
     $('sheetBody').scrollTop = 0;
+    // Пока открыта инструкция для iPhone, в адресе стоит личная ссылка: иконка запомнит именно её.
+    if (kind === 'bell' && Bell.state() === 'ios' && room && room.token) setHash(room.code + '-' + room.token);
   }
+  $('sheet').addEventListener('close', () => { if (room && !room.local && location.hash.length > 6) setHash(room.code); });
   document.addEventListener('toggle', e => {
     const t = e.target.dataset && e.target.dataset.lands;
     if (t !== undefined) openLands[e.target.open ? 'add' : 'delete'](+t);
@@ -1125,19 +1244,29 @@
       `<g class="soar"><g transform="translate(1000 425) scale(1.4)" style="--g:light-dark(#3b524c,#8fa1a0);--d:light-dark(#e9e2d2,#24363f)"><use href="#fauna-vulture"/></g></g>`;
   })();
 
-  function route() {
-    const m = /^#([A-Za-z0-9]{5})(?:-([0-9a-f]{64}))?$/.exec(location.hash);
-    if (!m) return renderHome();
-    const code = m[1].toUpperCase();
-    if (!m[2]) return openRoom(code);
-    // Личная ссылка: место игрока определяется по журналу ключей на сервере.
-    setHash(code);
+  function takeSeat(code, token) { // личная ссылка: место игрока определяется по журналу ключей на сервере
     if (!Net.ready) return openRoom(code);
-    Net.seat(code, m[2]).then(seat => { remember({ code, token: m[2], seat }); openRoom(code); }).catch(e => {
+    Net.seat(code, token).then(seat => { remember({ code, token, seat }); openRoom(code); }).catch(e => {
       goHome(e.code === 'network' ? 'Нет связи. Обновите страницу, и комната откроется.' : X.ERRORS[e.code] || '');
-      if (e.code === 'network') setHash(code + '-' + m[2]);
+      if (e.code === 'network') setHash(code + '-' + token);
     });
   }
+  function route() {
+    const m = PLACE.exec(location.hash), rooms = store.get('rooms', {});
+    if (!m) return renderHome();
+    const code = m[1].toUpperCase();
+    // Иконка на экране «Домой» всегда открывает адрес, с которым её создали. Место в той комнате уже есть,
+    // поэтому открываем ту, где играли последней.
+    if (Bell.home && m[2] && rooms[code] && rooms[code].token === m[2]) return openRoom(Object.entries(rooms).sort((a, b) => b[1].ts - a[1].ts)[0][0]);
+    if (!m[2]) return openRoom(code);
+    setHash(code);
+    takeSeat(code, m[2]);
+  }
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { // нажали на уведомление
+    const code = e.data && e.data.open;
+    if (/^[A-Z0-9]{5}$/.test(code) && !(room && room.code === code)) openRoom(code);
+  });
+  renderSide();
   window.addEventListener('hashchange', route);
   route();
 })();
