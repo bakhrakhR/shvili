@@ -41,7 +41,7 @@
   const acts = () => { const p = S() && S().players[room.seat]; return p ? p.acts : -1; };
   // first: сначала животное, потом тайл; mark: веха на новый тайл; spare: пара из личного запаса.
   // acts — сколько действий я сделал до этого черновика: если число выросло, черновик устарел.
-  const freshDraft = () => ({ step: 'pick', tile: null, token: null, at: null, rot: 0, put: null, free: false, first: false, marks: [], mark: null, spare: false, acts: acts() });
+  const freshDraft = () => ({ step: 'pick', tile: null, token: null, at: null, rot: 0, put: null, free: false, first: false, skip: false, marks: [], mark: null, spare: false, acts: acts() });
   const keysPhase = () => !!S() && S().phase === 'keys';
   const spareOpen = () => !!S() && E.canSpare(S(), room.seat);
   const acting = () => myTurn() || (draft.spare && spareOpen()); // могу распоряжаться полем сейчас
@@ -72,7 +72,12 @@
   const painted = new WeakMap();
   const paint = (el, html) => { if (painted.get(el) !== html) { el.innerHTML = html; painted.set(el, html); } };
   const now = () => Date.now() + (room ? room.skew : 0); // время сервера
-  const show = screen => { document.body.dataset.screen = screen; if (screen !== 'game') document.title = 'Швиль'; };
+  const show = screen => {
+    const moved = document.body.dataset.screen !== screen;
+    document.body.dataset.screen = screen;
+    if (moved) scrollTo(0, 0); // прежний экран могли пролистать, новый начинается сверху
+    if (screen !== 'game') document.title = 'Швиль';
+  };
 
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   function countTo(el, from, to) { // число очков набегает, а не перескакивает
@@ -93,8 +98,11 @@
   function addEvents(list, r = room) {
     for (const e of list) {
       if (e.idx !== r.events.length) continue;
+      const was = r.state && r.state.last;
       r.events.push(e);
       r.state = E.reduce(r.state, e);
+      if (e.action.t === 'start' && r.state && !r.state.moves) r.laid = [];
+      else if (r.state && r.state.last !== was && r.state.last.at) r.laid.push(r.state.last); // отклонённый ход сюда не попадёт
     }
     if (r.local && r.events.length) store.set('solo', r.events);
   }
@@ -123,7 +131,7 @@
       if (kind === 'drop' && !E.canDrop(s, room.seat, now())) $('sheet').close();
     }
     const was = view;
-    if (s.moves === 0) shownOver = -1;
+    if (s.moves === 0) { shownOver = -1; lookedAt = 0; }
     if (!s.over) revealed = false;
     if (toTable && !keep && mine && l.t !== 'cull' && l.t !== 'wipe' && l.t !== 'trade') { atTable = true; toTable = false; }
     fx = {};
@@ -208,7 +216,7 @@
     paint($('bell'), Art[icon]);
     $('bell').setAttribute('aria-label', label); $('bell').title = label;
     $('bell').classList.toggle('on', on);
-    paint($('lobbyBell'), show && !on ? btn('bell', Art.bellOff + 'Уведомить, когда мой ход') : show ? `<p class="note">${Art.bell} Уведомим, когда подойдёт ваш ход.</p>` : '');
+    paint($('lobbyBell'), show && !on ? btn('bell', Art.bellOff + 'Позвать, когда мой ход') : show ? `<p class="note">${Art.bell} Позовём, когда подойдёт ваш ход.</p>` : '');
   }
   async function attachBell(tell) { // подписать это устройство на открытую комнату
     const r = room, how = await Bell.attach(r);
@@ -304,6 +312,7 @@
   }
   document.addEventListener('visibilitychange', () => {
     const r = room;
+    if (!r && !document.hidden) checkRooms();
     if (!r || r.local || r.closed) return;
     if (document.hidden) return leave(r);
     pull().then(() => S() ? afterEvents() : renderLobby()).catch(e => { if (e.code === 'room') closed(r); }).finally(loop);
@@ -331,17 +340,17 @@
   };
   const setHash = h => history.replaceState(null, '', location.href.split('#')[0] + (h ? '#' + h : ''));
 
-  function reset() { visit++; busy = false; seenMoves = shownOver = -1; revealed = false; before = null; view = 0; atTable = toTable = false; cam.auto = true; draft = {}; }
+  function reset() { visit++; busy = false; seenMoves = shownOver = -1; revealed = false; before = null; view = lookedAt = 0; atTable = toTable = false; cam.auto = true; draft = {}; }
   function enter(data) {
     if (room && room.code !== data.code) leave(room);
-    room = { local: false, code: data.code, token: data.token || null, seat: data.seat ?? -1, names: [], events: [], state: null, started: false, skew: 0 };
+    room = { local: false, code: data.code, token: data.token || null, seat: data.seat ?? -1, names: [], events: [], laid: [], state: null, started: false, skew: 0 };
     reset();
     $('lobbyMode').innerHTML = '';
     if (room.token) remember(room);
     setHash(room.code);
   }
 
-  async function openRoom(code) {
+  async function openRoom(code, form = null) { // form: код вписали на главной, ошибку покажем у поля
     code = code.toUpperCase();
     if (!Net.ready) return goHome('Онлайн ещё не настроен: заполните config.js.');
     const saved = store.get('rooms', {})[code];
@@ -350,6 +359,7 @@
     try { await pull(); } catch (e) {
       if (visit !== v) return;
       if (e.code === 'room') forget(code);
+      if (form) { $('toast').classList.remove('on'); goHome(); return complain(form, e); }
       goHome(e.code === 'network' ? 'Нет связи. Обновите страницу, и комната откроется.' : X.ERRORS[e.code] || 'Не получилось открыть комнату.');
       if (e.code === 'network') setHash(code); // ссылка остаётся в адресе
       return;
@@ -365,6 +375,7 @@
   function goHome(message) {
     clearTimeout(timer);
     leave(room);
+    if (room && !room.local && !room.closed && room.events) tables[room.code] = { events: room.events, state: room.state, names: room.names }; // чтобы список сразу знал, чей там ход
     room = null; busy = false; visit++;
     setHash('');
     if ($('sheet').open) $('sheet').close();
@@ -375,33 +386,65 @@
   function renderHome() {
     show('home');
     $('myName').value ||= store.get('name', '');
-    $('soloGo').hidden = !store.get('solo', null);
     if (Bell.home && !Object.keys(store.get('rooms', {})).length) $('joinForm').parentNode.prepend($('joinForm')); // у иконки на iPhone своя память: сначала войти в комнату
     const note = Net.isSecret ? 'В config.js вставлен секретный ключ. Замените его публичным: секретный открывает всю базу.'
       : 'Комнаты заработают после подключения базы. Соло доступно уже сейчас.';
     $('onlineNote').textContent = note;
     $('onlineNote').hidden = Net.ready;
     for (const b of document.querySelectorAll('#createForm button,#joinForm button')) b.disabled = !Net.ready;
+    solo = store.get('solo', []);
     renderRooms();
     checkRooms();
   }
-  const STATE = { lobby: 'ждёт игроков', game: 'партия идёт', over: 'партия завершена' };
-  function renderRooms() {
-    const rooms = Net.ready ? Object.entries(store.get('rooms', {})).sort((a, b) => b[1].ts - a[1].ts) : [];
-    $('recent').hidden = !rooms.length;
-    $('recentList').innerHTML = rooms.map(([c, r]) => {
-      const others = (r.names || []).filter((_, i) => i !== r.seat);
-      const about = [others.length ? 'с ' + others.join(', ') : '', STATE[r.state] || ''].filter(Boolean).join(' · ');
-      return `<li><button type="button" class="open" data-room="${esc(c)}"><b>${esc(c)}</b>${about ? `<span>${esc(about)}</span>` : ''}</button>` +
-        `<button type="button" class="link" data-close="${esc(c)}">${r.seat === 0 ? 'Закрыть' : 'Убрать'}</button></li>`;
-    }).join('');
+  // Партии на главной: незаконченные сверху, первыми те, где ждут меня.
+  const tables = {}; // код комнаты → её журнал: по нему видно, чей там ход
+  let solo = [], roomsTimer = 0;
+  const STATE = { lobby: 'ждём игроков', game: 'партия идёт', over: 'партия завершена' };
+  const turnOf = s => s.phase ? 'подготовка' : `${Math.min(s.turns, s.players[s.turn].turns + 1)} из ${s.turns}`;
+  const badge = '<i class="call">Ваш ход</i> ';
+  function roomRow([c, r]) {
+    const t = tables[c], s = t && t.state, names = t ? t.names : r.names || [];
+    const kind = s ? s.over ? 'over' : 'game' : t ? 'lobby' : r.state || '', mine = kind === 'game' && !!s && s.turn === r.seat;
+    const others = names.filter((_, i) => i !== r.seat), who = listed(others, 'и') || 'Новая комната';
+    const about = !s || s.over ? esc(STATE[kind] || '') : mine ? badge + turnOf(s) : `ходит ${esc(names[s.turn] || '')}, ${turnOf(s)}`;
+    return { over: kind === 'over', order: mine ? 0 : kind === 'game' ? 1 : 2, mine,
+      html: `<li><button type="button" class="open" data-room="${esc(c)}"><b>${esc(who)}</b><span>${[about, 'комната ' + esc(c)].filter(Boolean).join(' · ')}</span></button>` +
+        `<button type="button" class="link" data-close="${esc(c)}">${r.seat === 0 ? 'Закрыть' : 'Убрать'}</button></li>` };
   }
-  async function checkRooms() { // закрытые комнаты уходят из списка сами
-    if (!Net.ready) return;
-    const gone = await Promise.all(Object.keys(store.get('rooms', {})).map(c => Net.get(c, 1e6).then(d => d ? null : c, () => null)));
-    if (!gone.some(Boolean)) return;
-    gone.filter(Boolean).forEach(forget);
+  function soloRow() {
+    let s = null;
+    try { s = E.replay(solo); } catch { /* сохранение не читается: скажем об этом при открытии */ }
+    const over = !!s && s.over;
+    return { over, order: 1, html: `<li><button type="button" class="open" id="soloGo"><b>Соло</b><span>${over ? points(E.score(s).rows[0].total) : s ? (s.phase ? '' : 'ход ') + turnOf(s) : 'сохранённая партия'}</span></button></li>` };
+  }
+  function renderRooms() {
+    const rooms = Net.ready ? Object.entries(store.get('rooms', {})).sort((a, b) => b[1].ts - a[1].ts).map(roomRow) : [];
+    if (solo.length) rooms.push(soloRow());
+    const html = over => rooms.filter(r => r.over === over).sort((a, b) => a.order - b.order).map(r => r.html).join('');
+    for (const [box, list, over] of [['recent', 'recentList', false], ['past', 'pastList', true]]) {
+      paint($(list), html(over));
+      $(box).hidden = !html(over);
+    }
+    document.title = rooms.some(r => r.mine) ? '● Ваш ход! Швиль' : 'Швиль';
+  }
+  async function checkRooms() { // чей ход в моих комнатах; закрытые уходят из списка сами
+    clearTimeout(roomsTimer);
+    if (room || !Net.ready) return;
+    const all = document.hidden ? {} : store.get('rooms', {});
+    await Promise.all(Object.keys(all).map(async c => {
+      const t = tables[c] || { events: [], state: null, names: [] };
+      try {
+        const d = await Net.get(c, t.events.length);
+        if (!d) { forget(c); delete tables[c]; return; }
+        t.names = d.players;
+        for (const e of d.events) if (e.idx === t.events.length) { t.events.push(e); t.state = E.reduce(t.state, e); }
+        tables[c] = t;
+      } catch { /* нет связи: остаётся то, что знаем */ }
+    }));
+    if (room) return;
     renderRooms();
+    clearTimeout(roomsTimer);
+    if (Object.keys(store.get('rooms', {})).length) roomsTimer = setTimeout(checkRooms, 15e3);
   }
 
   let closing = null; // код комнаты, которую просят закрыть
@@ -494,7 +537,11 @@
     const joined = room.seat >= 0, host = room.seat === 0;
     $('lobbyCode').textContent = room.code;
     $('linkText').value = link(room.code);
+    $('whatsapp').href = 'https://wa.me/?text=' + encodeURIComponent('Сыграем в «Швиль»? Откройте ссылку и впишите имя: ' + link(room.code));
     $('nameForm').hidden = joined;
+    $('codeBox').hidden = !joined;
+    $('inviteBox').hidden = joined || !room.names.length; // гостю важнее, кто его позвал, чем код
+    $('inviteTitle').textContent = `${name(0)} зовёт вас в «Швиль»`;
     if (!joined && !room.asked) { room.asked = true; $('guestName').value ||= store.get('name', ''); } // подставляем один раз, дальше поле ваше
     paint($('lobbyPlayers'), room.names.map((n, i) => `<li>${dot(i)}${esc(n)}${i === room.seat ? ' <small>это вы</small>' : i === 0 ? ' <small>ведёт комнату</small>' : ''}</li>`).join('') +
       (room.names.length < 6 ? `<li class="empty">${room.names.length < 4 ? 'Свободное место' : 'Есть ещё место, с дополнением «Вехи»'}</li>` : ''));
@@ -509,10 +556,18 @@
     }
     renderBell();
     $('startBtn').disabled = busy || room.names.length < 2;
-    $('lobbyNote').textContent = room.offline ? 'Нет связи, пробую снова.' : host ? (room.names.length < 2 ? 'Отправьте ссылку: для начала нужен ещё один игрок.' : '')
-      : joined ? `${name(0)} выбирает правила и начинает партию.` : '';
+    const lost = room.offline ? 'Нет связи, пробую снова.' : '';
+    $('startNote').textContent = lost || (room.names.length < 2 ? 'Ждём второго игрока. Отправьте ему ссылку.' : '');
+    $('lobbyNote').textContent = lost && !host ? lost : joined && !host ? `${name(0)} выбирает правила и начинает партию.` : '';
   }
 
+  // Ошибка стоит у самого поля, сама не исчезает, введённое остаётся.
+  function complain(form, e) {
+    const text = !e ? '' : typeof e === 'string' ? e : e.code === 'network' ? 'Нет связи. Попробуйте ещё раз.' : X.ERRORS[e.code] || 'Сервер не ответил как ожидалось. Попробуйте ещё раз.';
+    form.querySelector('.error').textContent = text;
+    form.querySelector('input').setAttribute('aria-invalid', !!text);
+  }
+  for (const id of ['createForm', 'joinForm', 'nameForm']) $(id).addEventListener('input', e => complain(e.currentTarget, null));
   const waiting = (form, on) => { // видно, что запрос ушёл
     if (on) form.dataset.wait = 1; else delete form.dataset.wait;
     form.querySelector('button').disabled = on;
@@ -527,13 +582,19 @@
       const made = await Net.create(n);
       if (visit !== v) { remember(made); return; } // пока ждали, открыли другое: комната останется в списке
       enter(made); room.names = [n]; renderLobby(); loop(); attachBell();
-    } catch (err) { if (visit === v) fail(err); } finally { waiting(e.target, false); }
+    } catch (err) { if (visit === v) complain(e.target, err); } finally { waiting(e.target, false); }
   };
-  $('joinForm').onsubmit = e => { e.preventDefault(); store.set('name', $('myName').value.trim());
+  $('joinForm').onsubmit = async e => {
+    e.preventDefault();
+    const form = e.target;
+    if (form.dataset.wait) return;
+    store.set('name', $('myName').value.trim());
     const m = PLACE.exec($('joinCode').value);
-    if (!m) return toast('Код состоит из пяти букв и цифр.');
-    $('joinCode').value = '';
-    if (m[2]) takeSeat(m[1].toUpperCase(), m[2]); else openRoom(m[1]);
+    if (!m) return complain(form, 'В коде пять букв и цифр, например K7M2X.');
+    complain(form, null);
+    waiting(form, true);
+    try { await (m[2] ? takeSeat(m[1].toUpperCase(), m[2], form) : openRoom(m[1], form)); } finally { waiting(form, false); }
+    if (room) $('joinCode').value = ''; // вошли; при ошибке код остаётся в поле
   };
   $('nameForm').onsubmit = async e => {
     e.preventDefault();
@@ -551,7 +612,7 @@
       if (visit !== v) return;
       if (err.code === 'started') return openRoom(code);
       if (err.code === 'room') return goHome(X.ERRORS.room);
-      fail(err);
+      complain(e.target, err);
     } finally { waiting(e.target, false); }
     if (visit !== v) return;
     if (S()) afterEvents(); else renderLobby();
@@ -569,12 +630,12 @@
   /* ---------- Соло ---------- */
 
   function enterSolo(events) {
-    room = { local: true, code: null, seat: 0, names: ['Вы'], events: [], state: null, skew: 0 };
+    room = { local: true, code: null, seat: 0, names: ['Вы'], events: [], laid: [], state: null, skew: 0 };
     reset();
     addEvents(events);
   }
   $('soloBtn').onclick = () => openSheet('solo');
-  $('soloGo').onclick = () => {
+  const soloGo = () => {
     enterSolo(store.get('solo', []));
     if (S()) afterEvents(); else goHome('Сохранённая партия не открылась. Начните новую.');
   };
@@ -681,25 +742,34 @@
     let html = `<rect width="${w.toFixed(1)}" height="28" rx="14"/>` + (h === undefined ? '' : `<circle class="here ${h ? 'on' : 'off'}" cx="15" cy="14" r="5"/>`) + `<text x="${x}" y="19.500">${esc(label)}</text>`;
     x += nameW + 9;
     if (pts) { html += `<text class="pn" x="${x.toFixed(1)}" y="20">${pts}</text>`; x += ptsW; }
-    html += `<use href="#star" transform="translate(${(x + 7).toFixed(1)} 13.500) scale(.66)"/><text class="ps" x="${(x + 18).toFixed(1)}" y="19.500">${star}</text>`;
-    return `<g class="plate ${turn ? 'turn' : ''} ${pl.out ? 'out' : ''}" transform="translate(${(p.x + (p.w - w) / 2).toFixed(1)} ${(p.y + 7).toFixed(1)})">${html}</g>`;
+    html += `<use href="#star" transform="translate(${(x + 7).toFixed(1)} 13.500) scale(.66)"/> <text class="ps" x="${(x + 18).toFixed(1)}" y="19.500">${star}</text>`;
+    return `<g aria-hidden="true" class="plate ${turn ? 'turn' : ''} ${pl.out ? 'out' : ''}" transform="translate(${(p.x + (p.w - w) / 2).toFixed(1)} ${(p.y + 7).toFixed(1)})">${html}</g>`;
   }
   let plates = []; // чтобы обновить таблички, не перерисовывая парки
   function renderPlates() {
     const s = S(), sc = E.score(s);
     for (const p of plates) { const el = document.querySelector(`[data-park="${p.seat}"] .plate`), html = plateHtml(s, sc, p); if (el && el.outerHTML !== html) el.outerHTML = html; }
   }
-  const lastAt = (s, seat) => s.last && s.last.at && s.last.seat === seat ? s.last.at : null; // куда лёг последний тайл
+  // Что сыграли соперники после моего последнего хода: вернувшийся за стол видит всё пропущенное, а не только последний ход.
+  const missed = () => room.seat < 0 ? room.laid.slice(-1) : room.laid.slice(room.laid.findLastIndex(m => m.seat === room.seat) + 1);
+  const fresh = seat => (seat === room.seat ? room.laid.slice(-1) : missed()).filter(m => m.seat === seat);
+  const freshHtml = seat => fresh(seat).map(m => `<path class="last" transform="${at(m.at)}" d="${Art.HEX}"/>` +
+    (m.put && m.put !== m.at ? `<circle class="last" transform="${at(m.put)}" cy="-1" r="35"/>` : '')).join('');
+  let lookedAt = 0; // сколько ходов было в партии, когда я последний раз видел весь стол
+  const unseen = () => {
+    if (lookedAt > room.laid.length) lookedAt = 0; // началась новая партия
+    return S().n > 2 && room.seat >= 0 && !S().over ? Math.min(missed().length, room.laid.length - lookedAt) : 0;
+  };
   function renderTable() {
     const s = S(), box = $('stage').getBoundingClientRect(), sc = E.score(s);
     if (!box.width) return;
     plates = seating(s, box.width, box.height);
     $('world').innerHTML = plates.map(p => {
-      const pl = s.players[p.seat], last = lastAt(s, p.seat);
-      return `<g class="park ${!s.over && p.seat === s.turn ? 'turn' : ''} ${pl.out ? 'out' : ''}" data-park="${p.seat}" role="button" tabindex="0" aria-label="Открыть парк: ${esc(p.seat === room.seat ? 'ваш' : name(p.seat))}">` +
+      const pl = s.players[p.seat];
+      return `<g class="park ${!s.over && p.seat === s.turn ? 'turn' : ''} ${pl.out ? 'out' : ''}" data-park="${p.seat}" role="button" tabindex="0" aria-label="${esc(p.seat === room.seat ? 'Вы' : name(p.seat))} ${counting() ? points(sc.rows[p.seat].total) + ' ' : ''}${stars(pl.drops)}, открыть парк">` +
         `<rect class="mat" x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" width="${p.w.toFixed(1)}" height="${p.h.toFixed(1)}" rx="16"/>` +
         `<g transform="translate(${p.ox.toFixed(1)} ${p.oy.toFixed(1)}) scale(${p.k.toFixed(4)})">${tilesHtml(pl.board, p.seat, (k, inner, extra) => `<g transform="${at(k)}" ${extra}>${inner}</g>`)}` +
-        `${last ? `<path class="last" transform="${at(last)}" d="${Art.HEX}"/>` : ''}${gainHtml(p.seat, p.k)}</g>${plateHtml(s, sc, p)}</g>`;
+        `${freshHtml(p.seat)}${gainHtml(p.seat, p.k)}</g>${plateHtml(s, sc, p)}</g>`;
     }).join('');
     $('boardNote').textContent = '';
     if (cam.auto) fit(); else place();
@@ -716,14 +786,13 @@
     if (atTable) return renderTable();
     const s = S(), own = view === room.seat && acting(), p = s.players[view];
     const board = own ? draftBoard().board : p.board;
-    const last = own && draft.at ? null : lastAt(s, view);
     const g = (cls, k, inner, extra = '') => `<g class="${cls}" transform="${at(k)}" data-k="${k}" ${extra}>${inner}</g>`;
     const press = label => `role="button" tabindex="0" aria-label="${label}"`;
-    const placing = own && draft.step === 'place', tokens = own && draft.step === 'token', open = tokens ? spots() : [];
+    const placing = own && draft.step === 'place', tokens = own && draft.step === 'token' && !draft.skip, open = tokens ? spots() : [];
     let html = placing ? E.frontier(p.board).filter(k => k !== draft.at).map(k => g('slot', k, `<path d="${Art.hex(4)}"/>`, press('Место ' + k))).join('') : '';
     html += tilesHtml(board, view, (k, inner, extra) => g(own && k === draft.at ? 'ghost' : '', k, inner +
       (tokens && !open.includes(k) ? `<path class="veil ${board[k].token === null ? '' : 'light'}" d="${Art.hex(0, 5)}"/>` : ''), extra));
-    if (last) html += `<path class="last" transform="${at(last)}" d="${Art.HEX}"/>`;
+    if (!own || !draft.at) html += freshHtml(view);
     if ((placing || (own && draft.step === 'mark')) && draft.at) html += `<path class="pick" transform="${at(draft.at)}" d="${Art.HEX}"/>`;
     if (tokens) html += open.map(k => g('spot' + (k === draft.put ? ' on' : ''), k, `<path d="${Art.HEX}"/>`, press('Тайл ' + k))).join('');
     html += gainHtml(view, 1);
@@ -805,7 +874,7 @@
       else return;
     } else if (draft.step === 'token') {
       if (!spots().includes(k)) return;
-      draft.put = draft.put === k ? null : k;
+      draft.put = draft.put === k ? null : k; draft.skip = false;
       if (draft.put) fx.chip = k;
     } else return;
     render();
@@ -822,19 +891,28 @@
     const chosen = active && (draft.step === 'place' || token || veha); // пара выбрана
     const tileLaid = (token && !draft.first) || veha, chipLaid = draft.put && (token || draft.first); // что уже ушло из ряда на поле
     const canPick = active && !token && !veha && !chipLaid, from = source(), keys = keysPhase() && !draft.spare;
-    $('market').className = (active ? 'active' : '') + (keys ? ' keys' : '') + (from.tiles.length > 4 ? ' many' : '');
-    $('market').style.setProperty('--n', from.tiles.length);
-    paint($('market'), from.tiles.map((id, i) => {
-      const a = from.tokens[i], t = id === null ? null : E.tile(id);
-      const on = draft.tile === i, onT = wipe ? draft.marks.includes(i) : draft.token === i;
+    $('market').className = (active ? 'active' : '') + (token ? ' aiming' : '') + (keys ? ' keys' : '') + (from.tiles.length > 4 ? ' many' : '');
+    $('market').style.setProperty('--n', token ? 4 : from.tiles.length);
+    const hand = $('market').querySelector('.pair:has(.big)'), wasAt = hand && active ? hand.getBoundingClientRect().left : null;
+    const pair = (i, j) => { // тайл i и фишка j: они из разных пар, только если взяты порознь
+      const id = from.tiles[i], a = from.tokens[j], t = id === null ? null : E.tile(id);
+      const on = draft.tile === i, onT = wipe ? draft.marks.includes(j) : draft.token === j;
       const grow = x => (x ? ' big' + (fx.pick ? ' grow' : '') : chosen ? ' off' : '');
       const label = t ? 'Тайл: ' + listed(t.terr.map(x => X.TERRAINS[x]), 'и') + ', ' + t.animals.map(x => X.ANIMALS[x].one).join(', ') : '';
       const lit = onT && token ? ' lit' + (tileLaid ? ' alone' + (fx.lift ? ' lift' : '') : '') : '';
       return `<div class="pair ${on && onT ? 'on' : ''}" style="--i:${i}">` +
         (t && on && tileLaid ? `<span class="t gone"><svg class="hex" viewBox="-46 -52 92 108" aria-hidden="true"><path d="${Art.hex(3)}"/></svg></span>`
           : t ? `<button type="button" class="t ${on ? 'on' : ''}${grow(on && chosen)} ${fx.tiles && fx.tiles[i] ? 'fresh' : ''}" data-tile="${i}" ${canPick && !wipe ? '' : 'disabled'} aria-label="${label}">${Art.tile(id)}</button>` : '<span class="t"></span>') +
-        (a === null || (onT && chipLaid) ? '' : `<button type="button" style="--c:${Art.color(a)}" class="f ${onT ? 'on' : ''}${grow(onT && chosen)}${lit} ${fx.tokens && fx.tokens[i] ? 'fresh' : ''}" data-token="${i}" ${canPick ? '' : 'disabled'} aria-label="Фишка: ${X.ANIMALS[a].one}">${Art.animal(a)}</button>`) + '</div>';
-    }).join('') + (keys ? `<div class="peek"><span>Первый ряд</span>${s.row.tiles.map((id, i) => `<i>${Art.tile(id)}${Art.animal(s.row.tokens[i])}</i>`).join('')}</div>` : ''));
+        (a === null || (onT && chipLaid) ? '' : `<button type="button" style="--c:${Art.color(a)}" class="f ${onT ? 'on' : ''}${grow(onT && chosen)}${lit} ${fx.tokens && fx.tokens[j] ? 'fresh' : ''}" data-token="${j}" ${canPick ? '' : 'disabled'} aria-label="Фишка: ${X.ANIMALS[a].one}">${Art.animal(a)}</button>`) + '</div>';
+    };
+    paint($('market'), (token ? pair(draft.tile, draft.token) + aim(from.tokens[draft.token]) : from.tiles.map((_, i) => pair(i, i)).join('')) + (keys ? `<div class="peek"><span>Первый ряд</span>${s.row.tiles.map((id, i) => `<i>${Art.tile(id)}${Art.animal(s.row.tokens[i])}</i>`).join('')}</div>` : ''));
+    const now = $('market').querySelector('.pair:has(.big)'), dx = wasAt === null || !now ? 0 : wasAt - now.getBoundingClientRect().left;
+    if (Math.abs(dx) > 2) { now.style.setProperty('--dx', dx + 'px'); now.classList.add('slide'); } // пара переезжает к своей цели и обратно
+  }
+  // Пока животное ищет место, ряд не нужен: вместо него цель этого животного.
+  function aim(a) {
+    const s = S(), [title, text, rows] = s.mode === 'cards' ? X.CARDS[a][s.cards[a]] : X.FLAT[s.mode];
+    return `<div class="aim"><h2>${title}</h2><p>${text}</p>${table(rows)}</div>`;
   }
   $('market').onclick = e => {
     const b = e.target.closest('button');
@@ -876,7 +954,7 @@
     if (s.over) {
       text = counting() ? 'Партия завершена' : 'Посчитайте очки и сверьтесь'; b = btn('results', counting() ? 'Итоги' : 'Показать итоги', 'main');
     } else if (!acting()) {
-      text = room.seat < 0 ? 'Вы зритель' : room.offline ? 'Нет связи, пробую снова' : here(s.turn) === false ? `${esc(name(s.turn))} сейчас не в сети` : 'Пока можно рассмотреть чужие парки';
+      text = room.seat < 0 ? 'Вы зритель' : room.offline ? 'Нет связи, пробую снова' : here(s.turn) === false ? `${esc(name(s.turn))} сейчас не в сети` : view !== room.seat || atTable ? missed().some(m => atTable || m.seat === view) ? 'Обведено то, что сыграли после вашего хода' : 'Пока можно рассмотреть чужие парки' : 'Пока можно рассмотреть чужие парки';
       if (spareOpen()) b = spareBtn();
       if (room.seat >= 0 && !s.players[room.seat].out && Bell.state() !== 'on') b += btn('bell', Art.bellOff + 'Позвать, когда мой ход');
       if (E.canDrop(s, room.seat, now())) {
@@ -891,7 +969,7 @@
       text = s.solo ? 'Добавьте к своим этот тайл со звездой' : 'Выберите тайл со звездой';
     } else if (draft.step === 'pick') {
       const p = s.players[room.seat], tri = !s.culled && E.tripleSlots(s.row.tokens);
-      text = draft.free ? 'Выберите тайл и животное из любых пар' : 'Возьмите из ряда тайл с животным';
+      text = draft.free ? 'Выберите тайл и животное из любых пар' : 'Возьмите из ряда тайл с животным' + (atTable && s.n > 2 && missed().length ? '. Обведены новые ходы соперников' : '');
       if (draft.free) b = btn('reset', 'Отмена');
       else {
         if (tri) b += btn('cull', `Заменить трёх ${X.ANIMALS[s.row.tokens[tri[0]]].many}`);
@@ -929,8 +1007,9 @@
         text = !draft.put ? `Разместите ${a.acc} на обведённом тайле` : live ? `Животное: <b>${signed(gain())}</b>` : 'Место выбрано, его ещё можно поменять';
         b = btn('back', 'Назад') + (draft.put ? btn('toTile', 'Разместить', 'main') : '');
       } else {
-        text = !free ? `Для ${a.acc} нет места, фишка уйдёт в мешок` : !draft.put ? `Разместите ${a.acc} на обведённом тайле` : live ? `Весь ход: <b>${signed(gain())}</b>` : 'Проверьте и завершите ход';
-        b = btn('back', 'Назад') + (draft.put || !free ? btn('go', 'Завершить ход', 'main') : btn('go', 'Без фишки'));
+        const whole = live ? `Весь ход: <b>${signed(gain())}</b>` : '';
+        text = !free ? `Для ${a.acc} нет места, фишка уйдёт в мешок` : draft.skip ? `Фишка уйдёт в мешок${whole && '. ' + whole}` : !draft.put ? `Разместите ${a.acc} на обведённом тайле` : whole || 'Проверьте и завершите ход';
+        b = btn('back', 'Назад') + (draft.put || draft.skip || !free ? btn('go', 'Завершить ход', 'main') : btn('skip', 'Без фишки'));
       }
     }
     const steps = s.over || !acting() ? '' : stepBar();
@@ -959,11 +1038,13 @@
       if (lands().length) { draft.step = 'mark'; draft.mark = null; fx.lift = true; return render(); }
       ACTS.toToken();
     },
-    toToken: () => { cam.auto = true; draft.step = 'token'; draft.put = null; fx.lift = true; render(); },
+    toToken: () => { cam.auto = true; draft.step = 'token'; draft.put = null; draft.skip = false; fx.lift = true; render(); },
+    skip: () => { draft.skip = true; draft.put = null; render(); }, // необратимое действие подтверждает «Завершить ход», как и любое другое
     noMark: () => { draft.mark = null; if (draft.first) ACTS.go(); else ACTS.toToken(); },
     choose: () => openSheet('marks'),
     back: () => {
-      if (draft.step === 'mark') { draft.step = 'place'; draft.mark = null; }
+      if (draft.skip) draft.skip = false; // передумали: снова выбираем место для фишки
+      else if (draft.step === 'mark') { draft.step = 'place'; draft.mark = null; }
       else if (!draft.first && lands().length) { draft.step = 'mark'; draft.put = draft.mark = null; }
       else { draft.step = 'place'; draft.put = null; draft.first = false; }
       cam.auto = fx.pick = true; render();
@@ -995,6 +1076,7 @@
     if (b.dataset.act) ACTS[b.dataset.act]();
     else if (b.dataset.sheet) openSheet(b.dataset.sheet);
     else if (b.dataset.home !== undefined) goHome();
+    else if (b.id === 'soloGo') soloGo();
     else if (b.dataset.room) openRoom(b.dataset.room);
     else if (b.dataset.close) askClose(b.dataset.close);
     else if (b.dataset.veha) { // выбрана карта вехи
@@ -1003,7 +1085,7 @@
       if (!acting() || !draft.at || !S().open[t].includes(c)) return render();
       draft.mark = { t: +t, c };
       fx.chip = draft.at;
-      if (!draft.first) { draft.step = 'token'; draft.put = null; fx.lift = true; }
+      if (!draft.first) { draft.step = 'token'; draft.put = null; draft.skip = false; fx.lift = true; }
       render();
     } else if (b.dataset.seat) look(+b.dataset.seat);
     else if (b.dataset.table !== undefined) look(null);
@@ -1035,11 +1117,13 @@
     const s = S(), sc = E.score(s), turn = Math.min(s.turns, s.players[s.turn].turns + 1);
     const mine = myTurn() && !s.solo;
     if (!mine) quiet();
-    paint($('status'), s.over ? 'Партия завершена' : `<span class="whose">${s.solo ? 'Соло' : mine ? 'Ваш ход' : 'Ходит ' + esc(name(s.turn))}<i class="vh">,</i></span> <span>${s.phase ? 'подготовка' : `${turn} из ${s.turns}`}</span>${here(s.turn) === false ? ` <span class="gone">${dot(s.turn)}не в сети</span>` : ''}`);
+    paint($('status'), s.over ? 'Партия завершена' : `<span class="whose">${s.solo ? 'Соло' : mine ? 'Ваш ход' : 'Ходит ' + esc(name(s.turn))}<i class="vh">,</i></span> <span>${s.phase ? 'подготовка' : `${turn} из ${s.turns}`}</span>${here(s.turn) === false ? ` <span class="gone">${dot(s.turn)}${mine ? 'нет связи, пробую снова' : 'не в сети'}</span>` : ''}`);
     $('turn').className = (s.solo ? 'solo' : s.over ? 'over' : mine ? 'mine' : 'other') + ($('turn').classList.contains('nudge') ? ' nudge' : '');
     document.title = s.solo || s.over ? 'Швиль' : mine ? '● Ваш ход! Швиль' : `Ходит ${name(s.turn)}. Швиль`;
     renderBell();
-    paint($('chips'), (s.n > 1 ? `<button type="button" data-table class="tbl ${atTable ? 'on' : ''}">${Art.table}<b>Весь стол</b></button>` : '') + s.players.map((p, i) => `<button type="button" data-seat="${i}" class="${!atTable && i === view ? 'on' : ''} ${!s.over && !s.solo && i === s.turn ? 'turn' : ''} ${p.out ? 'out' : ''}" ${!s.over && i === s.turn ? 'aria-description="сейчас ходит"' : ''}><b>${p.out ? '' : dot(i)}${esc(name(i))}</b>${counting() ? `<span class="n">${sc.rows[i].total}</span>` : ''}<span class="d" aria-label="${stars(p.drops)}">${Art.star()}${p.drops}</span></button>`).join(''));
+    if (atTable) lookedAt = room.laid.length;
+    const news = unseen();
+    paint($('chips'), (s.n > 1 ? `<button type="button" data-table class="tbl ${atTable ? 'on' : ''}">${Art.table}${news ? `<i class="new" role="img" aria-label="новых ходов: ${news}">${news}</i>` : ''}<b>Весь стол</b></button>` : '') + s.players.map((p, i) => `<button type="button" data-seat="${i}" class="${!atTable && i === view ? 'on' : ''} ${!s.over && !s.solo && i === s.turn ? 'turn' : ''} ${p.out ? 'out' : ''}" ${!s.over && i === s.turn ? 'aria-description="сейчас ходит"' : ''}><b>${p.out ? '' : dot(i)}${esc(name(i))}</b>${counting() ? `<span class="n">${sc.rows[i].total}</span>` : ''}<span class="d" aria-label="${stars(p.drops)}">${Art.star()}${p.drops}</span></button>`).join(''));
     if (fx.scores && counting()) $('chips').querySelectorAll('.n').forEach((el, i) => {
       if (fx.scores[i] !== sc.rows[i].total) { el.classList.add('bump'); countTo(el, fx.scores[i], sc.rows[i].total); }
     });
@@ -1191,7 +1275,7 @@
     const el = document.activeElement, mark = keyboard && el && el.closest('#game') && ['act', 'tile', 'token', 'seat', 'table', 'k', 'park']
       .filter(n => el.dataset[n] !== undefined).map(n => `#game [data-${n}="${el.dataset[n]}"]:is(button:enabled, [tabindex])`)[0];
     renderBar(); renderBoard(); renderMarket();
-    paint($('side'), cardsHtml());
+    paint($('side'), '<h2 class="vh">Цели партии</h2>' + cardsHtml());
     fx = {};
     const next = shownStep !== draft.step;
     shownStep = draft.step;
@@ -1244,9 +1328,12 @@
       `<g class="soar"><g transform="translate(1000 425) scale(1.4)" style="--g:light-dark(#3b524c,#8fa1a0);--d:light-dark(#e9e2d2,#24363f)"><use href="#fauna-vulture"/></g></g>`;
   })();
 
-  function takeSeat(code, token) { // личная ссылка: место игрока определяется по журналу ключей на сервере
+  async function takeSeat(code, token, form = null) { // личная ссылка: место игрока определяется по журналу ключей на сервере
     if (!Net.ready) return openRoom(code);
-    Net.seat(code, token).then(seat => { remember({ code, token, seat }); openRoom(code); }).catch(e => {
+    const v = visit;
+    await Net.seat(code, token).then(seat => { remember({ code, token, seat }); if (visit === v) return openRoom(code, form); }, e => {
+      if (visit !== v) return;
+      if (form) return complain(form, e);
       goHome(e.code === 'network' ? 'Нет связи. Обновите страницу, и комната откроется.' : X.ERRORS[e.code] || '');
       if (e.code === 'network') setHash(code + '-' + token);
     });
@@ -1266,6 +1353,8 @@
     const code = e.data && e.data.open;
     if (/^[A-Z0-9]{5}$/.test(code) && !(room && room.code === code)) openRoom(code);
   });
+  // Копия сайта для игры без сети. На страницах без номера версии (файл с диска) не нужна.
+  if (version && 'serviceWorker' in navigator && window.isSecureContext) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => { /* останется игра с сетью */ }));
   renderSide();
   window.addEventListener('hashchange', route);
   route();

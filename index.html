@@ -8,42 +8,53 @@
 <meta name="theme-color" content="#e9ece5">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-50 -50 100 100'%3E%3Cpath d='M0-48L42-24V24L0 48L-42 24V-24Z' fill='%23dcc39a'/%3E%3Cpath d='M42-24V24L0 48L-42 24Z' fill='%23234a43'/%3E%3C/svg%3E">
 <script>try { const g = JSON.parse(localStorage.getItem('shvil.gamma')); if (g) document.documentElement.dataset.gamma = g; } catch { /* останется тема системы */ }</script>
+<!-- Картинка и текст у ссылки в мессенджерах. Адрес картинки нужен полный: переедет сайт, поменяйте и здесь. -->
+<meta property="og:title" content="Швиль, настольная игра">
+<meta property="og:description" content="Природа Израиля за одним столом. Откройте ссылку, впишите имя и играйте.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://bakhrakhr.github.io/shvili/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="stylesheet" href="fonts.css?v=13">
-<link rel="stylesheet" href="style.css?v=13">
+<link rel="stylesheet" href="fonts.css?v=14">
+<link rel="stylesheet" href="style.css?v=14">
 </head>
 <body data-screen="home">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="defs"></defs></svg>
 
 <section id="home" class="screen">
-  <div class="poster">
+  <div class="poster" role="banner">
     <svg id="vista" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMax slice" aria-hidden="true"></svg>
     <header><h1>Швиль</h1><p>Настольная игра о природе Израиля</p></header>
     <label class="gamma"><input type="checkbox" role="switch" aria-label="Тёмная тема" data-gamma-switch></label>
   </div>
   <main class="start">
+    <div id="recent" hidden><h2>Ваши партии</h2><ul class="rooms" id="recentList"></ul></div>
     <p class="lead">Стройте свой заповедник из пустыни, леса, снегов, моря и полей анемонов. Один или до четырёх человек, с дополнением до шести. У каждого 20 ходов.</p>
     <form id="createForm">
       <h2>Играть с друзьями</h2>
       <label for="myName">Ваше имя</label>
-      <input id="myName" maxlength="16" autocomplete="nickname" required>
+      <input id="myName" maxlength="16" autocomplete="nickname" aria-describedby="createError" required>
+      <p class="error" role="alert" id="createError"></p>
       <button class="main" type="submit">Создать комнату</button>
       <p class="note" id="onlineNote" hidden></p>
     </form>
     <form id="joinForm">
       <h2>Есть код комнаты</h2>
       <label for="joinCode">Код из пяти знаков или личная ссылка</label>
-      <input id="joinCode" maxlength="300" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+      <input id="joinCode" maxlength="300" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="joinError" required>
+      <p class="error" role="alert" id="joinError"></p>
       <button type="submit">Войти</button>
     </form>
     <div>
       <h2>Соло на очки</h2>
       <p class="note">20 ходов против шкалы результата. Интернет не нужен.</p>
-      <div class="btns"><button id="soloBtn" type="button">Начать соло</button><button id="soloGo" type="button" hidden>Продолжить</button></div>
+      <div class="btns"><button id="soloBtn" type="button">Начать соло</button></div>
     </div>
-    <div id="recent" hidden><h2>Ваши комнаты</h2><ul id="recentList"></ul></div>
+    <div id="past" hidden><h2>Сыгранные партии</h2><ul class="rooms" id="pastList"></ul></div>
     <footer><button class="link" type="button" data-sheet="rules">Правила игры</button><span class="note" id="version"></span></footer>
   </main>
 </section>
@@ -51,28 +62,36 @@
 <section id="lobby" class="screen">
   <main>
     <label class="gamma"><input type="checkbox" role="switch" aria-label="Тёмная тема" data-gamma-switch></label>
-    <p class="note">Код комнаты</p>
-    <h1 id="lobbyCode"></h1>
-    <div class="btns"><button class="main" id="copyLink" type="button">Скопировать ссылку</button></div>
-    <input id="linkText" readonly aria-label="Ссылка на комнату">
+    <div id="codeBox">
+      <p class="note">Код комнаты</p>
+      <h1 id="lobbyCode"></h1>
+      <div class="btns"><a class="button main" id="whatsapp" target="_blank" rel="noopener">Отправить в WhatsApp</a><button id="copyLink" type="button" aria-label="Скопировать ссылку">Скопировать</button></div>
+      <input id="linkText" readonly aria-label="Ссылка на комнату">
+    </div>
+    <div id="inviteBox" hidden>
+      <p class="note">Настольная игра о природе Израиля</p>
+      <h1 id="inviteTitle"></h1>
+    </div>
     <form id="nameForm" hidden>
       <label for="guestName">Ваше имя</label>
-      <input id="guestName" maxlength="16" autocomplete="nickname" required>
+      <input id="guestName" maxlength="16" autocomplete="nickname" aria-describedby="nameError" required>
+      <p class="error" role="alert" id="nameError"></p>
       <button class="main" type="submit">Войти в комнату</button>
     </form>
     <h2>Игроки</h2>
     <ol id="lobbyPlayers"></ol>
     <div class="btns" id="lobbyBell"></div>
     <div id="hostBox"><h2>Цели партии</h2><div id="lobbyMode"></div>
-      <div class="startbar"><button class="main" id="startBtn" type="button">Начать партию</button></div></div>
+      <div class="startbar"><p id="startNote" role="status"></p><button class="main" id="startBtn" type="button" aria-describedby="startNote">Начать партию</button></div></div>
     <p class="note" id="lobbyNote"></p>
-    <div class="btns ends"><button class="link" type="button" data-home>На главную</button><button class="link" id="lobbyClose" type="button">Закрыть комнату</button></div>
+    <div class="btns ends"><button class="link" type="button" data-home>На главную</button><button class="link" type="button" data-sheet="rules">Правила игры</button><button class="link" id="lobbyClose" type="button">Закрыть комнату</button></div>
   </main>
 </section>
 
-<section id="game" class="screen">
+<section id="game" class="screen" role="main">
+  <h1 class="vh">Партия в «Швиль»</h1>
   <header class="top">
-    <button class="logo" type="button" data-home aria-label="На главную">Швиль</button>
+    <button class="logo" type="button" data-home aria-label="Швиль, на главную">Швиль</button>
     <button type="button" id="bell" data-act="bell"></button>
     <label class="gamma"><input type="checkbox" role="switch" aria-label="Тёмная тема" data-gamma-switch></label>
     <button type="button" class="cardsBtn" data-sheet="cards">Цели</button>
@@ -90,7 +109,7 @@
   <div id="turn"><p id="status" aria-live="polite"></p></div>
   <div id="market" aria-label="Общий ряд"></div>
   <div id="action"></div>
-  <aside id="side" aria-label="Карты подсчёта"></aside>
+  <aside id="side" aria-label="Цели"></aside>
 </section>
 
 <dialog id="sheet" aria-labelledby="sheetTitle"><header><h2 id="sheetTitle"></h2><button type="button" id="sheetClose" aria-label="Закрыть"></button></header><div id="sheetBody"></div></dialog>
@@ -99,11 +118,11 @@
 
 <script>if (!window.CSS || !CSS.supports('color', 'light-dark(#000,#fff)')) document.body.insertAdjacentHTML('afterbegin', '<p style="margin:0;padding:14px 20px;background:#7c1f2c;color:#fff;font:18px/1.4 sans-serif">Браузер слишком старый, игра будет выглядеть неправильно. Нужны Safari 17.5, Chrome 123 или новее.</p>');</script>
 <script src="config.js"></script>
-<script src="engine.js?v=13"></script>
-<script src="art.js?v=13"></script>
-<script src="texts.js?v=13"></script>
-<script src="net.js?v=13"></script>
-<script src="bell.js?v=13"></script>
-<script src="app.js?v=13"></script>
+<script src="engine.js?v=14"></script>
+<script src="art.js?v=14"></script>
+<script src="texts.js?v=14"></script>
+<script src="net.js?v=14"></script>
+<script src="bell.js?v=14"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>
