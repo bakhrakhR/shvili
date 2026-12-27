@@ -336,6 +336,24 @@ circle.last { stroke-width: 4 }
 .aim .pts li { min-width: 28px; padding: 0 7px; font-size: 16px; line-height: 1.2 }
 .aim .pts li:first-child { padding-left: 0; min-width: 20px }
 #market:not(.active) .t, #market:not(.active) .f { opacity: .6 }
+#sheetTitle { outline: 0 }
+/* мои устройства: QR, код и список */
+.mate { display: grid; gap: 12px 24px; justify-items: center; text-align: center }
+#qr { width: 196px; aspect-ratio: 1; border-radius: 12px; background: #fff }
+#qr.sk { background: var(--line) }
+#qr svg { display: block; width: 100%; border-radius: 12px }
+#qr path { fill: #14201c }
+#qr[hidden] { display: none }
+#pairCode { font: 500 34px/44px var(--serif); letter-spacing: .06em; margin: 2px 0 8px; min-height: 44px }
+#pairCode .sk { width: 200px; height: 34px; margin: 5px auto; border-radius: 8px; background: var(--line) }
+#pairForm { display: grid; gap: 8px }
+#pairForm > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px }
+#pairInput { text-transform: uppercase; letter-spacing: .06em }
+.devices li > div { flex: 1; padding: 10px 0 }
+.linked { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 10px; background: light-dark(#dde8e0, #2c3d36); font-weight: 500 }
+.linked .ui { flex: none; stroke-width: 2.2 }
+.rooms + .link { display: block; margin-top: 10px; text-align: left }
+@media (min-width: 620px) { .mate { grid-template-columns: 196px 1fr; justify-items: start; text-align: left; align-items: center } #pairCode .sk { margin-left: 0 } }
 /* экран загрузки повторяет форму того, что откроется */
 [data-screen=wait] #wait { display: flex; flex-direction: column; height: 100dvh; max-width: 560px; margin: auto; padding: 14px }
 .brand { align-self: start; min-height: 44px; padding: 0 4px; border: 0; background: none; font: 500 26px/32px var(--serif) }
@@ -420,7 +438,7 @@ article.flat p { grid-column: 1 / -1; font-size: 17px }
 #sheetBody h3:not(:first-child) { margin-top: 8px }
 #sheetBody article { gap: 6px 12px }
 #sheetBody article h3 { margin: 0 }
-#sheetBody ul:not(.pts) { margin: 0; padding-left: 20px }
+#sheetBody ul:not(.pts, .rooms) { margin: 0; padding-left: 20px }
 .win { font-size: clamp(32px, 8vw, 44px); line-height: 1.05; overflow-wrap: anywhere }
 .scroll { overflow-x: auto }
 table { width: 100%; border-collapse: collapse; font-size: 18px }

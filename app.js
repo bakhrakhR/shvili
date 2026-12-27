@@ -1,7 +1,7 @@
 /* Швиль — экраны, ввод и синхронизация. Состояние партии всегда выводится из журнала событий. */
 (function () {
   'use strict';
-  const { Engine: E, Art, Texts: X, Net, Bell } = window;
+  const { Engine: E, Art, Texts: X, Net, Bell, Mine, QR } = window;
   const $ = id => document.getElementById(id);
   const version = new URLSearchParams(((document.currentScript || {}).src || '').split('?')[1]).get('v');
   const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -124,7 +124,7 @@
       if (e.action.t === 'start' && r.state && !r.state.moves) r.laid = [];
       else if (r.state && r.state.last !== was && r.state.last.at) r.laid.push(r.state.last); // отклонённый ход сюда не попадёт
     }
-    if (r.local && r.events.length) store.set('solo', r.events);
+    if (r.local && r.events.length) { store.set('solo', r.events); Mine.soon(1200); }
   }
 
   let first0 = true, backTimer = 0;
@@ -344,6 +344,7 @@
   }
   document.addEventListener('visibilitychange', () => {
     const r = room;
+    if (!document.hidden) Mine.sync().catch(() => { /* нет связи: догоним позже */ });
     if (!r && !document.hidden) checkRooms();
     if (!r || r.local || r.closed) return;
     if (document.hidden) return leave(r);
@@ -492,8 +493,9 @@
   const remember = r => {
     const all = store.get('rooms', {});
     all[r.code] = { ...all[r.code], token: r.token, seat: r.seat, ts: Date.now() };
-    const keep = Object.entries(all).sort((a, b) => b[1].ts - a[1].ts).slice(0, 8);
+    const keep = Object.entries(all).sort((a, b) => b[1].ts - a[1].ts).slice(0, 16);
     store.set('rooms', Object.fromEntries(keep));
+    Mine.soon();
   };
   const forget = code => { const all = store.get('rooms', {}); delete all[code]; store.set('rooms', all); };
   const note = r => { // имена и состояние для списка комнат на главной
@@ -568,6 +570,7 @@
     solo = store.get('solo', []);
     renderRooms();
     checkRooms();
+    Mine.sync().catch(() => { /* нет связи: догоним позже */ });
   }
   // Партии на главной: незаконченные сверху, первыми те, где ждут меня.
   const tables = {}; // код комнаты → её журнал: по нему видно, чей там ход
@@ -599,6 +602,9 @@
       $(box).hidden = !html(over);
     }
     document.title = rooms.some(r => r.mine) ? '● Ваш ход! Швиль' : 'Швиль';
+    $('mineBtn').hidden = !Net.ready;
+    $('mineMore').hidden = !Net.ready || Mine.on || !rooms.length;
+    $('mineHint').hidden = !Net.ready || Mine.on || !!rooms.length;
   }
   async function checkRooms() { // чей ход в моих комнатах; закрытые уходят из списка сами
     clearTimeout(roomsTimer);
@@ -617,7 +623,7 @@
     if (room) return;
     renderRooms();
     clearTimeout(roomsTimer);
-    if (Object.keys(store.get('rooms', {})).length) roomsTimer = setTimeout(checkRooms, 15e3);
+    if (Mine.on || Object.keys(store.get('rooms', {})).length) roomsTimer = setTimeout(() => { if (!document.hidden) Mine.sync().catch(() => { /* нет связи: догоним позже */ }); checkRooms(); }, 15e3);
   }
 
   let closing = null; // код комнаты, которую просят закрыть
@@ -641,6 +647,7 @@
       busy = false;
     }
     forget(code);
+    if (saved.seat !== 0) Mine.drop(code);
     $('sheet').close();
     goHome(saved.seat === 0 ? `Комната ${code} закрыта.` : `Комната ${code} убрана из списка.`);
   }
@@ -768,6 +775,7 @@
     if (e.target.dataset.wait) return;
     const n = $('myName').value.trim(), v = visit;
     store.set('name', n);
+    Mine.soon();
     waiting(e.target, true);
     try {
       const made = await Net.create(n);
@@ -780,6 +788,8 @@
     const form = e.target;
     if (form.dataset.wait) return;
     store.set('name', $('myName').value.trim());
+    const pair = Mine.code($('joinCode').value);
+    if (pair) { complain(form, null); return tryPair(pair, form); } // это код для связи устройств
     const m = PLACE.exec($('joinCode').value);
     if (!m) return complain(form, 'В коде пять букв и цифр, например K7M2X.');
     complain(form, null);
@@ -833,6 +843,7 @@
   /* ---------- Соло ---------- */
 
   function enterSolo(events) {
+    soloLoop();
     room = { local: true, code: null, seat: 0, names: ['Вы'], events: [], laid: [], state: null, skew: 0 };
     reset();
     addEvents(events);
@@ -842,6 +853,124 @@
     enterSolo(store.get('solo', []));
     if (S()) afterEvents(); else goHome('Сохранённая партия не открылась. Начните новую.', 10e3);
   };
+
+  // Соло открыто на двух связанных устройствах: ходы с другого появляются и здесь.
+  let soloTimer = 0;
+  function soloLoop() {
+    clearTimeout(soloTimer);
+    if (Mine.on) soloTimer = setTimeout(async () => {
+      if (!room || !room.local) return;
+      if (!document.hidden) await Mine.sync().catch(() => { /* играем дальше, догоним потом */ });
+      soloLoop();
+    }, 5000);
+  }
+  function takeSolo(log) {
+    solo = log;
+    if (!room || !room.local || Mine.stamp(room.events) === Mine.stamp(log)) return;
+    if (room.events.length <= log.length && room.events.every((e, i) => e.seed === log[i].seed)) { addEvents(log); return afterEvents(); }
+    const other = room.events[0].seed !== log[0].seed;
+    if ($('sheet').open) $('sheet').close();
+    enterSolo(log);
+    if (S()) afterEvents();
+    toast(other ? 'На другом устройстве начата новая соло-партия.' : 'Соло продолжено с другого устройства.');
+  }
+
+  /* ---------- Мои устройства ---------- */
+
+  Mine.init({
+    store,
+    open: () => room && !room.local ? room.code : null,
+    tell: news => {
+      const inSheet = $('sheet').open && $('sheet').dataset.kind === 'me';
+      if (news.left) { toast('Это устройство отвязали. Начатые партии остались здесь.', 8e3); if (inSheet) $('sheet').close(); }
+      if (news.name && document.activeElement !== $('myName')) $('myName').value = news.name;
+      if (news.solo) takeSolo(news.solo);
+      if (news.devices) { soloLoop(); if (inSheet && !pairing && Mine.on) openSheet('me'); }
+      const rooms = store.get('rooms', {});
+      if (news.rooms && Bell.state() === 'on') news.rooms.reduce((p, c) => p.then(() => Bell.attach({ code: c, token: rooms[c].token })), Promise.resolve()); // колокольчик здесь включён: зовём и в новые комнаты
+      if (news.rooms && room && !room.local && room.seat < 0 && rooms[room.code]) return openRoom(room.code); // смотрели зрителем, а место там своё
+      if (room) return;
+      solo = store.get('solo', []);
+      renderRooms();
+      if (news.devices || (news.rooms && news.rooms.length)) checkRooms();
+    },
+  });
+
+  // Окно показывает либо список связанных, либо код для ещё одного устройства.
+  let pairing = null, pairTimer = 0; // pairing: { code, until, had } пока показываем код; other: чей код вписали
+  const dash = c => c.slice(0, 4) + '-' + c.slice(4);
+  const ago = sec => sec < 120 ? 'только что' : sec < 3600 ? `${Math.floor(sec / 60)} мин назад` : sec < 86400 ? `${Math.floor(sec / 3600)} ч назад` : `${Math.floor(sec / 86400)} дн. назад`;
+  function devicesHtml(done) {
+    return `${done ? `<p class="linked">${Art.check}<span>${done}</span></p>` : ''}<p>Партии с друзьями, соло и имя у них общие. Тема и уведомления у каждого свои.</p>
+      <ul class="rooms devices">${[...Mine.devices].sort((a, b) => b.self - a.self).map(d => `<li><div><b>${esc(d.label || 'Устройство')}</b><span>${d.self ? 'это устройство' : 'заходили ' + ago(d.ago)}</span></div><button type="button" class="link" data-act="unlink" data-id="${d.self ? '' : +d.id}" aria-label="Отвязать: ${esc(d.label || 'устройство')}">Отвязать</button></li>`).join('')}</ul>
+      <p class="error" role="alert"></p><p class="note">Отвязанное устройство сохранит начатые партии, но новые на нём не появятся.</p><div class="btns">${btn('pairMore', 'Связать ещё одно')}</div>`;
+  }
+  const pairHtml = () => `<p>Начали на телефоне, продолжили на компьютере: партии с друзьями, соло и имя станут общими.</p>
+    <div class="mate"><div id="qr" class="sk"></div><div><p class="note">Код этого устройства</p><p id="pairCode" aria-live="polite"><span class="sk"></span></p><p class="note">Наведите на QR камеру второго устройства. Или откройте игру там, нажмите «Мои устройства» и впишите этот код.</p></div></div>
+    <form id="pairForm" novalidate><label for="pairInput">Или впишите сюда код со второго устройства</label><div><input id="pairInput" maxlength="80" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="pairError"><button type="submit">Связать</button></div><p class="error" role="alert" id="pairError"></p></form>`;
+  const pairOpen = p => pairing === p && $('sheet').open && $('sheet').dataset.kind === 'me';
+  async function showCode() {
+    const p = pairing = { had: Math.max(1, Mine.devices.length) };
+    clearTimeout(pairTimer);
+    try {
+      const d = await Mine.pair();
+      if (!pairOpen(p)) return;
+      Object.assign(p, { code: d.code, until: Date.now() + d.left * 1000 - 15e3 });
+      const grid = QR(link('me-' + d.code)), n = grid ? grid.length : 0;
+      $('qr').className = '';
+      $('qr').innerHTML = grid ? `<svg viewBox="-4 -4 ${n + 8} ${n + 8}" shape-rendering="crispEdges" role="img" aria-label="QR-код для второго устройства"><path d="${grid.map((l, y) => l.map((on, x) => on ? `M${x} ${y}h1v1h-1z` : '').join('')).join('')}"/></svg>` : '';
+      $('qr').hidden = !grid;
+      $('pairCode').textContent = dash(d.code);
+      watchPair(p, 0); // своё отдаём сразу: второе устройство увидит партии, как только свяжется
+    } catch (e) {
+      if (!pairOpen(p)) return;
+      $('sheetBody').innerHTML = e.code === 'setup' ? `<p>Чтобы связывать устройства, выполните в Supabase новый supabase.sql.</p>${room && room.token ? `<p>Эту партию можно открыть на другом устройстве по личной ссылке.</p><div class="btns">${btn('device', 'Скопировать личную ссылку')}</div>` : ''}`
+        : `<p role="alert">${e.code === 'network' ? 'Нет связи, код не получен.' : 'Код не получен: сервер не ответил как ожидалось.'}</p><div class="btns"><button type="button" class="main" data-sheet="me">Попробовать ещё раз</button></div>`;
+    }
+  }
+  function watchPair(p, ms = 2500) { // второе устройство связалось: показываем сразу
+    pairTimer = setTimeout(async () => {
+      if (!pairOpen(p)) return;
+      if (Date.now() > p.until) return showCode();
+      if (!document.hidden) await Mine.sync(true).catch(() => { /* спросим ещё раз */ });
+      if (!pairOpen(p)) return;
+      if (Mine.devices.length > p.had) return linked();
+      watchPair(p);
+    }, ms);
+  }
+  function linked(who) {
+    pairing = null;
+    const other = Mine.devices.filter(d => !d.self).at(-1), text = `Готово. Связано: ${who || (other && other.label) || 'второе устройство'}.`;
+    openSheet('me', esc(text));
+    aloud(text);
+  }
+  // Код вписали или пришли по QR: сначала показываем, чьё это устройство.
+  let peer = null;
+  async function tryPair(code, form) {
+    const say = text => { if (form && form.isConnected) complain(form, text); else openSheet('pairNo', text); };
+    if (pairing && pairing.code === code) return say('Это код этого же устройства. Нужен код со второго.');
+    const rest = form ? work(form.querySelector('button'), 'Проверяю…') : () => {};
+    if (!form) openSheet('pairWait');
+    try {
+      const d = await Mine.peek(code);
+      rest();
+      if (form ? !form.isConnected || (form.id === 'pairForm' && !$('sheet').open) : $('sheet').dataset.kind !== 'pairWait' || !$('sheet').open) return; // окно закрыли, пока ждали
+      if (d.self) return say('Это код этого же устройства. Нужен код со второго.');
+      if (d.same) return say('Эти устройства уже связаны.');
+      peer = { ...d, code, scanned: !form };
+      if (form && form.id === 'joinForm') $('joinCode').value = '';
+      openSheet('pairAsk');
+    } catch (e) { rest(); say(e.code === 'network' ? 'Нет связи. Попробуйте ещё раз.' : X.ERRORS[e.code] || 'Сервер не ответил как ожидалось. Попробуйте ещё раз.'); }
+  }
+  document.addEventListener('submit', e => {
+    if (e.target.id !== 'pairForm') return;
+    e.preventDefault();
+    if (e.target.querySelector('[aria-busy]')) return;
+    const c = Mine.code($('pairInput').value);
+    if (!c) { complain(e.target, 'В коде восемь букв и цифр, например K7M2-X9PQ.'); return $('pairInput').focus(); }
+    tryPair(c, e.target);
+  });
+  document.addEventListener('input', e => { if (e.target.id === 'pairInput') complain($('pairForm'), null); });
 
   /* ---------- Подсчёт для экрана ---------- */
 
@@ -1249,6 +1378,7 @@
         text = `${esc(name(s.turn))} не ходит больше трёх минут`; b += btn('drop', 'Играть дальше без этого игрока');
       }
       if (room.seat >= 0 && s.players[room.seat].out) text = 'Остальные продолжили партию без вас';
+      if (room.seat < 0 && !Mine.on) b += '<button type="button" data-sheet="me">Это моя партия</button>'; // начал на другом устройстве, а сюда пришёл по общей ссылке
     } else if (draft.step === 'pick' && draft.spare) {
       const p = s.players[room.seat];
       text = 'Ваш запас: выберите пару';
@@ -1363,6 +1493,27 @@
       Bell.enable().finally(rest).then(ok => { renderBell(); if (S()) renderBar(); if (ok) attachBell(true); else if (Bell.state() === 'denied') openSheet('bell'); }, () => toast('Браузер не дал включить уведомления.'));
     },
     bellOff: () => { $('sheet').close(); const r = room; Bell.disable(r).then(() => { if (r) r.bell = null; renderBell(); if (S()) renderBar(); }); },
+    pairMore: () => openSheet('me', '', true),
+    pairGo: async b => {
+      const line = $('sheetBody').querySelector('.error'), rest = work(b, 'Связываю…'), who = peer.label;
+      line.textContent = '';
+      try { await Mine.join(peer.code); } catch (e) {
+        rest();
+        line.textContent = e.code === 'network' ? 'Нет связи, устройства не связаны. Попробуйте ещё раз.' : X.ERRORS[e.code] || 'Не получилось связать. Попробуйте ещё раз.';
+        return;
+      }
+      rest();
+      if ($('sheet').open && $('sheet').dataset.kind === 'pairAsk') linked(who);
+    },
+    unlink: async b => {
+      const line = $('sheetBody').querySelector('.error'), rest = work(b, 'Отвязываю…');
+      line.textContent = '';
+      try { await Mine.leave(+b.dataset.id); } catch (e) { rest(); line.textContent = e.code === 'network' ? 'Нет связи, устройство не отвязано. Попробуйте ещё раз.' : 'Не получилось отвязать. Попробуйте ещё раз.'; return; }
+      if (Mine.on) { openSheet('me'); return aloud('Устройство отвязано'); }
+      $('sheet').close();
+      if (!room) renderRooms();
+      toast(b.dataset.id ? 'Отвязано. Других связанных устройств нет.' : 'Это устройство отвязано. Начатые партии остались здесь.', 8e3);
+    },
     device: async () => { if (await copy(link(room.code + '-' + room.token))) toast('Личная ссылка скопирована. Не пересылайте её: по ней ходят за вас.', 8e3); },
   };
   document.addEventListener('click', e => {
@@ -1530,9 +1681,20 @@
       if (st === 'denied') return ['Уведомления запрещены', '<p>Браузер запомнил запрет для этого сайта. Разрешите уведомления в настройках сайта (значок слева от адреса) или в настройках телефона, затем обновите страницу.</p>'];
       return ['Уведомления включены', `<p>${room && room.bell === 'push' ? 'Позовём, когда подойдёт ваш ход, даже если игра закрыта.' : 'Позовём, когда подойдёт ваш ход, пока вкладка с игрой открыта.'} Если вы смотрите на стол, уведомления не приходят.</p><div class="btns">${btn('bellOff', 'Выключить')}</div>`];
     },
-    rules: () => ['Правила', X.RULES + (room && room.token ? `<h3>Другое устройство</h3><p>Чтобы продолжить свою партию на другом телефоне или компьютере, откройте там личную ссылку.</p><div class="btns">${btn('device', 'Скопировать личную ссылку')}</div>` : '')],
+    rules: () => ['Правила', X.RULES + (Net.ready ? '<h3>Другое устройство</h3><p>Свяжите телефон и компьютер, и партии станут общими: начали на одном, продолжили на другом.</p><div class="btns"><button type="button" data-sheet="me">Мои устройства</button></div>' : '')],
+    me: (done, more) => { const list = Mine.on && !more; if (!list) setTimeout(showCode); return ['Мои устройства', list ? devicesHtml(done) : pairHtml()]; },
+    pairWait: () => ['Связать устройства?', '<div class="sk"><i class="big"></i><i class="big half"></i></div><p class="vh" role="status">Проверяю код…</p>'],
+    pairNo: text => ['Мои устройства', `<p role="alert">${esc(text)}</p><div class="btns"><button type="button" class="main" data-sheet="me">Мои устройства</button></div>`],
+    pairAsk: () => {
+      const empty = !Object.keys(store.get('rooms', {})).length && !solo.length;
+      return ['Связать устройства?', `<ul class="rooms devices"><li><div><b>${esc(peer.label || 'Второе устройство')}</b><span>${peer.name ? 'имя: ' + esc(peer.name) : 'показало этот код'}</span></div></li></ul>
+        <p>Партии с друзьями, соло и имя станут общими. Соглашайтесь, только если это ваше устройство: с него смогут ходить за вас.</p>
+        ${solo.length ? '<p class="note">Если соло начато на обоих, останется то, где ходили последним.</p>' : ''}
+        ${empty && peer.scanned ? `<p class="note">В этом браузере партий нет. Если они в другом браузере или в игре с экрана «Домой», откройте её и впишите там код ${dash(peer.code)}.</p>` : ''}
+        <p class="error" role="alert"></p><div class="btns">${btn('closeNo', 'Не сейчас')}${btn('pairGo', 'Связать', 'main')}</div>`];
+    },
     results: () => ['Итоги', resultsHtml()],
-    solo: () => ['Соло', (store.get('solo', null) ? '<p class="note">Сохранённая соло-партия будет заменена новой.</p>' : '') + modeForm('sm') + `<div class="startbar">${btn('soloGo', 'Начать', 'main')}</div>`],
+    solo: () => ['Соло', (store.get('solo', null) ? `<p class="note">Сохранённая соло-партия будет заменена новой${Mine.on ? ' на всех связанных устройствах' : ''}.</p>` : '') + modeForm('sm') + `<div class="startbar">${btn('soloGo', 'Начать', 'main')}</div>`],
     drop: () => { const who = esc(name(S().turn)); return ['Продолжить без игрока?', `<p>${who} не ходит больше трёх минут. Если продолжить, вернуться в эту партию ${who} уже не сможет.</p><div class="btns">${btn('closeNo', 'Подождать')}${btn('dropGo', 'Играть дальше', 'main')}</div>`]; },
     close: () => {
       const r = store.get('rooms', {})[closing] || {}, host = r.seat === 0;
@@ -1543,18 +1705,20 @@
     },
     again: () => ['Ещё партия', modeForm('am') + `<div class="startbar">${btn('againGo', 'Начать', 'main')}</div>`],
   };
-  function openSheet(kind) {
-    const [title, html] = SHEETS[kind](), d = $('sheet');
+  function openSheet(kind, ...rest) {
+    pairing = null;
+    const [title, html] = SHEETS[kind](...rest), d = $('sheet');
     $('quick').hidden = true; // адресат остаётся: строку раскрыли в полный список
     d.dataset.kind = kind;
     $('sheetTitle').textContent = title;
     $('sheetBody').innerHTML = html;
     if (!d.open) d.showModal();
+    else if (!d.contains(document.activeElement)) $('sheetTitle').focus(); // нажатая кнопка исчезла вместе с прежним содержимым
     $('sheetBody').scrollTop = 0;
     // Пока открыта инструкция для iPhone, в адресе стоит личная ссылка: иконка запомнит именно её.
     if (kind === 'bell' && Bell.state() === 'ios' && room && room.token) setHash(room.code + '-' + room.token);
   }
-  $('sheet').addEventListener('close', () => { sayTo = -1; if (room && !room.local && location.hash.length > 6) setHash(room.code); });
+  $('sheet').addEventListener('close', () => { sayTo = -1; pairing = null; clearTimeout(pairTimer); if (room && !room.local && location.hash.length > 6) setHash(room.code); });
   document.addEventListener('toggle', e => {
     const t = e.target.dataset && e.target.dataset.lands;
     if (t !== undefined) openLands[e.target.open ? 'add' : 'delete'](+t);
@@ -1653,6 +1817,8 @@
     });
   }
   function route() {
+    const pair = /^#me-/i.test(location.hash) && Mine.code(location.hash);
+    if (pair) { if (room) goHome(); else { setHash(''); renderHome(); } return tryPair(pair); } // сняли QR второго устройства
     const m = PLACE.exec(location.hash), rooms = store.get('rooms', {});
     if (!m) return renderHome();
     const code = m[1].toUpperCase();

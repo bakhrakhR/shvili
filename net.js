@@ -54,6 +54,13 @@
     pushKey: async () => { const res = await fetch(pushUrl, { headers: { apikey }, signal: AbortSignal.timeout(12000) }); if (!res.ok) throw new Error('push'); return (await res.json()).key; },
     pick: (code, token, idx, tile, chip) => rpc('pick', { p_code: code, p_token: token, p_idx: idx, p_tile: tile, p_chip: chip }), // какую пару держу: подсветят остальным
     say: (code, token, say) => rpc('say', { p_code: code, p_token: token, p_say: say }),
+    me: { // связанные устройства; ключ устройства знает только оно само
+      pair: (key, label) => rpc('me_pair', { p_key: key, p_label: label }),
+      peek: (code, key) => rpc('me_peek', { p_code: code, p_key: key }),
+      join: (code, key, label) => rpc('me_join', { p_code: code, p_key: key, p_label: label }),
+      sync: body => rpc('me_sync', body),
+      leave: (key, id) => rpc('me_leave', { p_key: key, p_id: id }),
+    },
     nudge: async (code, token, seat, idx) => (await fetch(pushUrl, { method: 'POST', headers, body: JSON.stringify({ code, token, seat, idx, nudge: true }), signal: AbortSignal.timeout(12000) })).json(), // поторопить того, кто вышел
     poke: (code, token, seat, idx) => shoot(pushUrl, { code, token, seat, idx }), // позвать того, чей теперь ход
   };

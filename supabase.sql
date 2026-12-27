@@ -60,6 +60,45 @@ alter table public.shvil_players add column if not exists say int;
 alter table public.shvil_players add column if not exists said timestamptz;
 alter table public.shvil_rooms add column if not exists nudged timestamptz; -- когда последний раз торопили уведомлением
 
+-- Связанные устройства одного человека: общий список партий, соло и имя.
+-- У каждого устройства свой секретный ключ, в базе лежит только его отпечаток.
+create table if not exists public.shvil_me (
+  id         uuid primary key default gen_random_uuid(),
+  name       text,
+  solo       jsonb,
+  rev        int not null default 0, -- растёт с каждой записью соло: по нему устройство узнаёт, что его копия отстала
+  touched_at timestamptz not null default now()
+);
+create table if not exists public.shvil_devices (
+  id    int  generated always as identity primary key,
+  key   text not null unique,
+  me    uuid not null references public.shvil_me on delete cascade,
+  label text not null default '',
+  seen  timestamptz not null default now()
+);
+create index if not exists shvil_devices_me on public.shvil_devices (me);
+create table if not exists public.shvil_mine (
+  me   uuid not null references public.shvil_me on delete cascade,
+  code text not null,
+  seat int  not null,
+  at   timestamptz not null default now(), -- когда открывали в последний раз
+  primary key (me, code),
+  foreign key (code, seat) references public.shvil_players on delete cascade
+);
+create index if not exists shvil_mine_seat on public.shvil_mine (code, seat);
+-- Одноразовый код, который второе устройство снимает камерой или вписывает.
+create table if not exists public.shvil_pairs (
+  code   text primary key,
+  device int  not null unique references public.shvil_devices on delete cascade,
+  until  timestamptz not null
+);
+
+alter table public.shvil_me      enable row level security;
+alter table public.shvil_devices enable row level security;
+alter table public.shvil_mine    enable row level security;
+alter table public.shvil_pairs   enable row level security;
+revoke all on public.shvil_me, public.shvil_devices, public.shvil_mine, public.shvil_pairs from anon, authenticated;
+
 alter table public.shvil_rooms   enable row level security;
 alter table public.shvil_players enable row level security;
 alter table public.shvil_events  enable row level security;
@@ -211,6 +250,133 @@ begin
   return true;
 end $$;
 
+-- Связанные устройства ---------------------------------------------------------
+
+create or replace function public.shvil_print(p_key text) returns text
+language plpgsql immutable set search_path = '' as $$
+begin
+  if p_key is null or p_key !~ '^[0-9a-f]{64}$' then raise exception 'action'; end if;
+  return encode(sha256(convert_to(p_key, 'UTF8')), 'hex');
+end $$;
+
+-- Показать код для второго устройства. Код один на устройство, живёт десять минут.
+create or replace function public.shvil_me_pair(p_key text, p_label text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  abc constant text := 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  k text := public.shvil_print(p_key); d public.shvil_devices; m uuid; hex text; c text;
+begin
+  delete from public.shvil_pairs where until < now();
+  delete from public.shvil_me x where x.touched_at < now() - interval '180 days'
+    or (x.touched_at < now() - interval '1 day' and (select count(*) from public.shvil_devices y where y.me = x.id) < 2); -- код показали, но никто не связался
+  select * into d from public.shvil_devices where key = k;
+  if d.id is null then
+    insert into public.shvil_me default values returning id into m;
+    insert into public.shvil_devices (key, me, label) values (k, m, left(coalesce(p_label, ''), 40)) returning * into d;
+  end if;
+  delete from public.shvil_pairs where device = d.id;
+  loop
+    hex := public.shvil_secret();
+    c := '';
+    for i in 0..7 loop
+      c := c || substr(abc, 1 + (('x' || substr(hex, 1 + i * 4, 4))::bit(16)::int % length(abc)), 1);
+    end loop;
+    insert into public.shvil_pairs (code, device, until) values (c, d.id, now() + interval '10 minutes') on conflict (code) do nothing;
+    exit when found;
+  end loop;
+  return jsonb_build_object('code', c, 'left', 600);
+end $$;
+
+-- Чей это код: показать человеку, прежде чем он согласится. same: устройства уже связаны.
+create or replace function public.shvil_me_peek(p_code text, p_key text) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare k text := public.shvil_print(p_key); r jsonb;
+begin
+  select jsonb_build_object('label', d.label, 'name', m.name, 'self', d.key = k,
+      'same', exists (select 1 from public.shvil_devices x where x.key = k and x.me = d.me))
+    into r from public.shvil_pairs p join public.shvil_devices d on d.id = p.device join public.shvil_me m on m.id = d.me
+    where p.code = upper(p_code) and p.until > now();
+  if r is null then raise exception 'pair'; end if;
+  return r;
+end $$;
+
+-- Присоединить это устройство к тому, которое показало код. Если у каждого уже была своя связка, они сливаются.
+create or replace function public.shvil_me_join(p_code text, p_key text, p_label text) returns boolean
+language plpgsql security definer set search_path = '' as $$
+declare k text := public.shvil_print(p_key); m uuid; was uuid;
+begin
+  delete from public.shvil_pairs p using public.shvil_devices d
+    where p.code = upper(p_code) and p.until > now() and d.id = p.device returning d.me into m;
+  if m is null then raise exception 'pair'; end if;
+  perform 1 from public.shvil_me where id = m for update;
+  select me into was from public.shvil_devices where key = k;
+  if was is null then
+    insert into public.shvil_devices (key, me, label) values (k, m, left(coalesce(p_label, ''), 40));
+  elsif was <> m then
+    insert into public.shvil_mine (me, code, seat, at) select m, code, seat, at from public.shvil_mine where me = was on conflict do nothing;
+    update public.shvil_me t set name = coalesce(t.name, w.name), solo = coalesce(t.solo, w.solo), rev = greatest(t.rev, w.rev) + 1
+      from public.shvil_me w where t.id = m and w.id = was;
+    update public.shvil_devices set me = m where me = was;
+    delete from public.shvil_me where id = was;
+  end if;
+  if (select count(*) from public.shvil_devices where me = m) > 10 then raise exception 'many'; end if;
+  update public.shvil_me set touched_at = now() where id = m;
+  return true;
+end $$;
+
+-- Обмен: отдать новое со своего устройства, получить общее. Пусто: это устройство отвязали.
+-- p_me: какую связку устройство видело в прошлый раз. p_rooms: [{code, token, ts}], p_gone: коды убранных из списка.
+-- Соло пишется, только если устройство видело последнюю запись: связка та же и p_rev совпал.
+create or replace function public.shvil_me_sync(p_key text, p_me text default null, p_rooms jsonb default null, p_gone jsonb default null,
+  p_name text default null, p_rev int default -1, p_solo jsonb default null) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare k text := public.shvil_print(p_key); d public.shvil_devices; m public.shvil_me; r jsonb; took boolean := false;
+begin
+  select * into d from public.shvil_devices where key = k;
+  if d.id is null then return null; end if;
+  if d.seen < now() - interval '1 minute' then update public.shvil_devices set seen = now() where id = d.id; end if;
+  if jsonb_typeof(p_gone) = 'array' then
+    delete from public.shvil_mine where me = d.me and code in (select jsonb_array_elements_text(p_gone));
+  end if;
+  if jsonb_typeof(p_rooms) = 'array' then
+    for r in select value from jsonb_array_elements(p_rooms) limit 40 loop -- чужую комнату не добавить: нужен секретный ключ места
+      insert into public.shvil_mine as x (me, code, seat, at)
+        select d.me, p.code, p.seat, least(now(), to_timestamp((r ->> 'ts')::numeric / 1000)) from public.shvil_players p
+          where p.code = r ->> 'code' and p.token = r ->> 'token'
+        on conflict (me, code) do update set at = greatest(x.at, excluded.at) where x.seat = excluded.seat;
+    end loop;
+  end if;
+  if p_name is not null then update public.shvil_me set name = public.shvil_name(p_name) where id = d.me; end if;
+  if p_solo is not null then
+    if jsonb_typeof(p_solo) <> 'array' or length(p_solo::text) > 100000 then raise exception 'action'; end if;
+    update public.shvil_me set solo = p_solo, rev = rev + 1, touched_at = now() where id = d.me and id::text = p_me and rev = p_rev;
+    took := found;
+  end if;
+  update public.shvil_me set touched_at = now() where id = d.me and touched_at < now() - interval '1 hour';
+  select * into m from public.shvil_me where id = d.me;
+  return jsonb_build_object('id', m.id, 'name', m.name, 'rev', m.rev, 'took', took,
+    'solo', case when not took and m.rev <> p_rev then m.solo end,
+    'rooms', (select coalesce(jsonb_agg(x.j order by x.at desc), '[]') from (
+      select n.at, jsonb_build_object('code', n.code, 'seat', n.seat, 'token', p.token, 'ts', floor(extract(epoch from n.at) * 1000), 'started', q.started,
+          'names', (select jsonb_agg(a.name order by a.seat) from public.shvil_players a where a.code = n.code)) j
+        from public.shvil_mine n join public.shvil_players p on p.code = n.code and p.seat = n.seat join public.shvil_rooms q on q.code = n.code
+        where n.me = d.me order by n.at desc limit 16) x),
+    'devices', (select jsonb_agg(jsonb_build_object('id', a.id, 'label', a.label, 'self', a.id = d.id, 'ago', floor(extract(epoch from now() - a.seen))) order by a.id)
+      from public.shvil_devices a where a.me = d.me));
+end $$;
+
+-- Отвязать это устройство или другое из той же связки.
+create or replace function public.shvil_me_leave(p_key text, p_id int default null) returns boolean
+language plpgsql security definer set search_path = '' as $$
+declare k text := public.shvil_print(p_key); m uuid;
+begin
+  select me into m from public.shvil_devices where key = k;
+  if m is null then return false; end if;
+  delete from public.shvil_devices where me = m and case when p_id is null then key = k else id = p_id end;
+  delete from public.shvil_me where id = m and not exists (select 1 from public.shvil_devices where me = m);
+  return true;
+end $$;
+
 -- Уведомления ------------------------------------------------------------------
 
 -- Подписать устройство игрока на уведомления этой комнаты или отписать (p_on = false).
@@ -273,17 +439,21 @@ create or replace function public.shvil_push_drop(p_endpoint text) returns void
 language sql security definer set search_path = '' as
 $$ delete from public.shvil_push where endpoint = p_endpoint $$;
 
--- Права: снаружи доступны ровно семь функций. shvil_seat отвечает только на верный секретный ключ.
+-- Права: снаружи доступны только функции из второго списка. shvil_seat отвечает только на верный секретный ключ.
 revoke execute on function public.shvil_secret(), public.shvil_name(text), public.shvil_seat(text, text),
   public.shvil_create(text), public.shvil_join(text, text), public.shvil_get(text, int, text, boolean),
   public.shvil_act(text, text, int, jsonb), public.shvil_close(text, text), public.shvil_bell(text, text, jsonb, boolean),
   public.shvil_pick(text, text, int, int, int), public.shvil_say(text, text, int),
+  public.shvil_print(text), public.shvil_me_pair(text, text), public.shvil_me_peek(text, text), public.shvil_me_join(text, text, text),
+  public.shvil_me_sync(text, text, jsonb, jsonb, text, int, jsonb), public.shvil_me_leave(text, int),
   public.shvil_push_keys(text, jsonb), public.shvil_push_take(text, text, int, int, boolean), public.shvil_push_drop(text)
   from public, anon, authenticated;
 grant execute on function public.shvil_create(text), public.shvil_join(text, text),
   public.shvil_get(text, int, text, boolean), public.shvil_act(text, text, int, jsonb),
   public.shvil_seat(text, text), public.shvil_close(text, text), public.shvil_bell(text, text, jsonb, boolean),
-  public.shvil_pick(text, text, int, int, int), public.shvil_say(text, text, int) to anon, authenticated;
+  public.shvil_pick(text, text, int, int, int), public.shvil_say(text, text, int),
+  public.shvil_me_pair(text, text), public.shvil_me_peek(text, text), public.shvil_me_join(text, text, text),
+  public.shvil_me_sync(text, text, jsonb, jsonb, text, int, jsonb), public.shvil_me_leave(text, int) to anon, authenticated;
 grant execute on function public.shvil_push_keys(text, jsonb), public.shvil_push_take(text, text, int, int, boolean),
   public.shvil_push_drop(text) to service_role;
 
