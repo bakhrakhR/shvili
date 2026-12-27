@@ -52,6 +52,9 @@
     act: (code, token, idx, action) => rpc('act', { p_code: code, p_token: token, p_idx: idx, p_action: action }),
     bell: (code, token, sub, on) => rpc('bell', { p_code: code, p_token: token, p_sub: sub, p_on: on }),
     pushKey: async () => { const res = await fetch(pushUrl, { headers: { apikey }, signal: AbortSignal.timeout(12000) }); if (!res.ok) throw new Error('push'); return (await res.json()).key; },
+    pick: (code, token, idx, tile, chip) => rpc('pick', { p_code: code, p_token: token, p_idx: idx, p_tile: tile, p_chip: chip }), // какую пару держу: подсветят остальным
+    say: (code, token, say) => rpc('say', { p_code: code, p_token: token, p_say: say }),
+    nudge: async (code, token, seat, idx) => (await fetch(pushUrl, { method: 'POST', headers, body: JSON.stringify({ code, token, seat, idx, nudge: true }), signal: AbortSignal.timeout(12000) })).json(), // поторопить того, кто вышел
     poke: (code, token, seat, idx) => shoot(pushUrl, { code, token, seat, idx }), // позвать того, чей теперь ход
   };
 })();

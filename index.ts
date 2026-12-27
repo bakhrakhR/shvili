@@ -3,6 +3,7 @@
 //
 // GET  -> {key}: открытый ключ, с ним браузер подписывается на уведомления.
 // POST {code, token, seat, idx} -> после хода номер idx позвать игрока на месте seat.
+// То же с nudge: true -> поторопить его ещё раз, если он вышел из игры.
 
 const env = (k: string) => Deno.env.get(k) || '';
 const BASE = env('SUPABASE_URL');
@@ -89,13 +90,13 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
   try {
     if (req.method === 'GET') { cached = null; return reply({ key: (await signingKeys()).pub }); } // подписка всегда на тот ключ, что сейчас в базе
-    const { code, token, seat, idx } = await req.json();
+    const { code, token, seat, idx, nudge } = await req.json();
     if (typeof code !== 'string' || typeof token !== 'string' || !Number.isInteger(seat) || !Number.isInteger(idx)) return reply({ error: 'action' }, 400);
-    const who = await rpc('push_take', { p_code: code, p_token: token, p_seat: seat, p_idx: idx });
-    if (!who) return reply({ sent: 0 });
-    const text = JSON.stringify({ code, title: 'Ваш ход', body: `Вас ждут за столом, комната ${code}.` });
+    const who = await rpc('push_take', { p_code: code, p_token: token, p_seat: seat, p_idx: idx, ...(nudge === true ? { p_nudge: true } : {}) });
+    if (!who || who.skip) return reply({ sent: 0, skip: who?.skip });
+    const text = JSON.stringify({ code, title: nudge === true ? `${who.from}: «Давай ходи»` : 'Ваш ход', body: `Вас ждут за столом, комната ${code}.` });
     const done = await Promise.allSettled(who.subs.map((s: Parameters<typeof call>[0]) => call(s, code, text)));
-    return reply({ sent: done.filter(d => d.status === 'fulfilled' && d.value).length });
+    return reply({ sent: done.filter(d => d.status === 'fulfilled' && d.value).length, of: who.subs.length });
   } catch (e) {
     const code = (e as Error).message;
     return reply({ error: code === 'token' ? code : 'server' }, code === 'token' ? 403 : 500);

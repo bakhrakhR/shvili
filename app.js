@@ -34,6 +34,8 @@
   let visit = 0;     // растёт при каждой смене экрана или комнаты
   let keyboard = false; // управляют с клавиатуры: после отрисовки возвращаем фокус
   let timer = 0, shownOver = -1, seenMoves = -1;
+  let past = null;   // просмотр ходов игрока view: после скольких его ходов показываем парк; null: парк как сейчас
+  let hold = null, holdTimer = 0; // соперник сходил: взятая пара ещё секунду видна в прежнем ряду
   const cam = { x: 0, y: 0, k: 1, auto: true };
 
   const S = () => room && room.state;
@@ -64,6 +66,7 @@
   function toast(text) {
     $('toast').textContent = text;
     $('toast').classList.add('on');
+    underSays();
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => $('toast').classList.remove('on'), 4200);
   }
@@ -110,7 +113,7 @@
   let first0 = true, backTimer = 0;
   let before = null; // прошлое показанное состояние, чтобы понять, что изменилось
   function changed(s, stamp) { // что изменилось на столе с прошлого показа
-    const first = first0 = seenMoves < 0, l = s.last, laid = !!l && (l.t === 'turn' || l.t === 'spare'), mine = !!l && l.seat === room.seat;
+    const first = first0 = seenMoves < 0, next = stamp === seenMoves + 1, l = s.last, laid = !!l && (l.t === 'turn' || l.t === 'spare'), mine = !!l && l.seat === room.seat;
     seenMoves = stamp;
     // Кто-то сыграл пару из запаса, пока я обдумываю своё: черновик остаётся.
     const keep = !first && s.moves > 0 && !s.over && (draft.step !== 'pick' || draft.spare || draft.free) && draft.acts === acts() &&
@@ -132,6 +135,7 @@
     }
     const was = view;
     if (s.moves === 0) { shownOver = -1; lookedAt = 0; }
+    hold = null;
     if (!s.over) revealed = false;
     if (toTable && !keep && mine && l.t !== 'cull' && l.t !== 'wipe' && l.t !== 'trade') { atTable = true; toTable = false; }
     fx = {};
@@ -141,6 +145,7 @@
       fx.tokens = s.row.tokens.map((x, i) => l.t === 'turn' ? (s.solo ? i < 2 : fx.tiles[i] || x !== oldT[i]) : x !== oldT[i]);
       if (before.phase && !s.phase) fx.tiles = fx.tokens = [true, true, true, true]; // подготовка закончена, открылся ряд
       fx.scores = E.score(before).rows.map(r => r.total);
+      if (next && l.t === 'turn' && !mine && !keep && !before.phase && !document.hidden) keepTaken(before.row);
       if (laid && !keep && (atTable || l.seat === view)) {
         fx.seat = l.seat;
         fx.gain = { k: l.put || l.at, n: E.score(s).rows[l.seat].total - fx.scores[l.seat] };
@@ -149,6 +154,7 @@
     } else if (s.moves === 0) { fx.tiles = fx.tokens = Array(6).fill(true); fx.deal = true; }
     before = s;
     if (!keep && !s.over && !(fx.gain && myTurn() && view !== room.seat)) view = room.seat < 0 ? s.turn : first || myTurn() ? Math.max(room.seat, 0) : view;
+    if (view !== was || myTurn() || !s.moves) past = null;
     if (view !== was) cam.auto = true;
     if (s.auto && !first && (!l || l.t === 'turn' || l.t === 'cull' || l.t === 'wipe')) toast('Выпали четыре одинаковые фишки, ряд обновлён.');
     if ($('sheet').dataset.kind === 'results' && !s.over) $('sheet').close();
@@ -165,12 +171,13 @@
     callMe(begun);
     clearTimeout(backTimer);
     if (!s.over && myTurn() && view !== room.seat) { // дать увидеть ход соперника и вернуться к своей карте
-      backTimer = setTimeout(() => { if (room && myTurn() && draft.step === 'pick') { view = room.seat; cam.auto = true; render(); } }, 1500);
+      backTimer = setTimeout(() => { if (room && myTurn() && draft.step === 'pick') { view = room.seat; past = null; cam.auto = true; render(); } }, 1500);
     }
     if (s.over && live && shownOver !== stamp) {
       shownOver = stamp;
       setTimeout(() => { if (room && S() && S().over) openSheet('results'); }, first0 || still.matches ? 0 : 1100);
     }
+    hear();
   }
 
   /* ---------- Чей ход: не заметить нельзя ---------- */
@@ -277,7 +284,7 @@
     if (room !== r) return;
     if (!data) throw Object.assign(new Error('room'), { code: 'room' });
     r.names = data.players; r.started = data.started; r.skew = data.now - Date.now();
-    r.offline = false; r.seen = data.seen; r.push = data.push;
+    r.offline = false; r.seen = data.seen; r.push = data.push; r.says = data.says; r.picks = data.picks;
     addEvents(data.events, r);
     note(r);
   }
@@ -295,9 +302,9 @@
   function loop() {
     clearTimeout(timer);
     if (!room || room.local || room.closed) return;
-    const wait = (!myTurn() ? 2000 : S().fast ? 4000 : 8000) * (document.hidden ? 5 : 1);
+    const wait = (myTurn() ? 3000 : 2000) * (document.hidden ? 5 : 1);
     timer = setTimeout(async () => {
-      const r = room, before = r && r.events.length, was = r && crowd(r) + '|' + r.offline;
+      const r = room, before = r && r.events.length, held = S() && JSON.stringify(theirPick()), was = r && crowd(r) + '|' + r.offline;
       try { if (!busy) await pull(); } catch (e) {
         if (r && e.code === 'room') return closed(r);
         if (room === r && r) r.offline = true;
@@ -306,7 +313,11 @@
       try {
         if (r.events.length !== before) afterEvents();
         else if (!S()) renderLobby();
-        else if (was !== crowd(r) + '|' + r.offline || !myTurn()) { renderBar(); if (atTable) renderPlates(); }
+        else {
+          if (was !== crowd(r) + '|' + r.offline || !myTurn()) { renderBar(); if (atTable) renderPlates(); }
+          if (held !== JSON.stringify(theirPick())) renderMarket();
+          hear();
+        }
       } finally { loop(); }
     }, wait);
   }
@@ -320,6 +331,116 @@
 
   const leave = r => { if (r && !r.local && !r.closed && r.token) Net.away(r.code, r.token); }; // остальные увидят, что игрок вышел
   window.addEventListener('pagehide', () => leave(room));
+
+  /* ---------- За столом: чужой выбор и готовые фразы ---------- */
+
+  const social = () => !!room && !room.local && room.seat >= 0 && !!room.says; // в базе прежний supabase.sql: играем без этого
+
+  // Пара, которую сейчас держит ходящий соперник. Устаревшую сервер не отдаёт, номер журнала сверяем и здесь.
+  function theirPick() {
+    const s = S();
+    if (!room.picks || s.over || s.turn === room.seat || here(s.turn) === false) return null;
+    return room.picks.find(x => x.seat === s.turn && x.idx === room.events.length) || null;
+  }
+  // Моя пара для остальных. Листают пары быстро, поэтому шлём по одному запросу и только последнее.
+  let told = '', telling = false;
+  async function tellPick() {
+    if (!social() || !myTurn() || busy) { told = ''; return; }
+    const held = !draft.spare && (draft.tile !== null || draft.token !== null), r = room, idx = r.events.length;
+    const key = held ? [idx, draft.tile, draft.token].join() : '';
+    if (telling || key === told) return;
+    telling = true; told = key;
+    try { await Net.pick(r.code, r.token, idx, held ? draft.tile : null, held ? draft.token : null); } catch { /* подсветка не важнее хода */ }
+    setTimeout(() => { telling = false; if (room && S()) tellPick(); }, 250);
+  }
+  // Соперник сходил. Чтобы было видно, что он взял, прежний ряд задерживается на секунду.
+  function keepTaken(row) {
+    const a = room.events.at(-1).action;
+    if (a.t !== 'turn') return;
+    hold = { row, tile: a.tile, chip: a.token, seat: S().last.seat, tiles: fx.tiles, tokens: fx.tokens };
+    fx.tiles = fx.tokens = null; // новые тайлы приедут, когда прежние уйдут
+    clearTimeout(holdTimer);
+    const mine = hold;
+    holdTimer = setTimeout(() => {
+      if (hold !== mine) return;
+      hold = null;
+      if (!S()) return;
+      fx.tiles = mine.tiles; fx.tokens = mine.tokens;
+      renderMarket();
+      fx = {};
+    }, 1250);
+  }
+
+  // Сообщение встаёт под висящими фразами, иначе они его закроют.
+  function underSays() {
+    const low = Math.max(0, ...[...$('says').children].map(x => x.offsetTop + x.offsetHeight + 8));
+    $('toast').style.top = low > 108 ? low + 'px' : '';
+  }
+  // Фраза висит под именем того, кто её сказал. Слой поверх окон: слова слышно и за открытыми итогами.
+  const hush = () => { $('says').replaceChildren(); if ($('says').matches(':popover-open')) $('says').hidePopover(); };
+  const SAY_MS = 10e3; // столько же задано в style.css
+  // Прочитали и играем дальше: первое же нажатие убирает фразу, если она висит больше трёх секунд.
+  window.addEventListener('pointerdown', () => { for (const x of [...$('says').children]) if (Date.now() - x.dataset.at > 3000) x.remove(); }, { capture: true, passive: true });
+  function speak(seat, n) {
+    const layer = $('says'), chip = $('chips').querySelector(`[data-seat="${seat}"]`);
+    if (!X.SAYS[n] || !chip) return;
+    const words = X.SAYS[n][0], bar = $('chips').getBoundingClientRect(), at = chip.getBoundingClientRect();
+    const left0 = bar.left + $('chips').querySelector('.tbl').offsetWidth, inView = at.left >= left0 - 8 && at.right <= bar.right + 8;
+    for (const x of layer.querySelectorAll(`[data-from="${seat}"]`)) x.remove();
+    const over = $('sheet').open; // открыто окно: строка игроков под ним, показываем над окном и с именем
+    if (!layer.matches(':popover-open')) layer.showPopover();
+    else if (over) { layer.hidePopover(); layer.showPopover(); } // окно могло открыться позже слоя
+    const el = document.createElement('p');
+    el.dataset.from = seat;
+    el.className = over ? 'over' : '';
+    el.textContent = inView && !over ? words : `${name(seat)}: ${words}`; // имени на экране нет, называем его сами
+    layer.append(el);
+    const w = el.offsetWidth, h = el.offsetHeight + 8, mid = over ? innerWidth / 2 : Math.min(bar.right - 24, Math.max(left0 + 16, at.left + at.width / 2));
+    const left = Math.max(8, Math.min(innerWidth - w - 8, mid - w / 2));
+    const near = [...layer.children].filter(x => x !== el && x.offsetLeft < left + w + 6 && x.offsetLeft + x.offsetWidth > left - 6).map(x => x.offsetTop);
+    let top = over ? 8 : bar.bottom + 9;
+    while (near.some(y => Math.abs(y - top) < h - 2)) top += h; // offsetTop округлён, отсюда запас в 2 px
+    el.style.left = left + 'px'; el.style.top = top + 'px'; el.style.setProperty('--tail', mid - left + 'px');
+    el.dataset.at = Date.now();
+    underSays();
+    if (seat !== room.seat) $('heard').textContent = `${name(seat)}: ${words}`;
+    setTimeout(() => { el.remove(); if (!layer.children.length && layer.matches(':popover-open')) layer.hidePopover(); }, SAY_MS);
+  }
+  function hear() { // новые фразы соперников; при входе в игру показываем только самые свежие
+    const r = room;
+    if (!r || !r.says || document.hidden || !S()) return;
+    const first = !r.heard;
+    r.heard ||= new Set();
+    for (const x of r.says) {
+      const key = x.seat + '|' + x.at;
+      if (r.heard.has(key)) continue;
+      r.heard.add(key);
+      if (x.seat === r.seat || store.get('says', true) === false || (first && now() - x.at > 20e3)) continue;
+      speak(x.seat, x.say);
+      if (x.say === X.HURRY && myTurn()) { shout(); if (Bell.state() === 'on' && navigator.vibrate) navigator.vibrate(180); }
+    }
+  }
+  let saidAt = -1e9;
+  async function say(n) {
+    $('sheet').close();
+    const r = room, s = S();
+    if (!social()) return;
+    if (performance.now() - saidAt < 3500) return toast('Фразы можно посылать раз в несколько секунд.');
+    saidAt = performance.now();
+    speak(r.seat, n);
+    const seat = s.turn, who = name(seat), idx = r.events.length - 1, hurry = n === X.HURRY && !s.over && seat !== r.seat;
+    try { await Net.say(r.code, r.token, n); } catch (e) {
+      if (room !== r) return;
+      hush();
+      return toast(e.code === 'network' ? 'Нет связи, фраза не ушла.' : 'Фраза не ушла. Попробуйте ещё раз.');
+    }
+    if (!hurry) return;
+    const a = await Net.nudge(r.code, r.token, seat, idx).catch(() => ({}));
+    if (room !== r) return;
+    if (a.sent) toast(`Отправили уведомление: ${who}.`);
+    else if (a.skip === 'soon') toast('Уведомление уже отправляли. Следующее можно через пару минут.');
+    else if (a.of === 0) toast(`${who} не в игре, и уведомления не включены. Напишите в мессенджере.`);
+  }
 
   /* ---------- Вход и комнаты ---------- */
 
@@ -340,7 +461,7 @@
   };
   const setHash = h => history.replaceState(null, '', location.href.split('#')[0] + (h ? '#' + h : ''));
 
-  function reset() { visit++; busy = false; seenMoves = shownOver = -1; revealed = false; before = null; view = lookedAt = 0; atTable = toTable = false; cam.auto = true; draft = {}; }
+  function reset() { visit++; busy = false; seenMoves = shownOver = -1; revealed = false; before = null; view = lookedAt = 0; atTable = toTable = false; cam.auto = true; draft = {}; past = hold = null; told = ''; hush(); }
   function enter(data) {
     if (room && room.code !== data.code) leave(room);
     room = { local: false, code: data.code, token: data.token || null, seat: data.seat ?? -1, names: [], events: [], laid: [], state: null, started: false, skew: 0 };
@@ -753,8 +874,8 @@
   // Что сыграли соперники после моего последнего хода: вернувшийся за стол видит всё пропущенное, а не только последний ход.
   const missed = () => room.seat < 0 ? room.laid.slice(-1) : room.laid.slice(room.laid.findLastIndex(m => m.seat === room.seat) + 1);
   const fresh = seat => (seat === room.seat ? room.laid.slice(-1) : missed()).filter(m => m.seat === seat);
-  const freshHtml = seat => fresh(seat).map(m => `<path class="last" transform="${at(m.at)}" d="${Art.HEX}"/>` +
-    (m.put && m.put !== m.at ? `<circle class="last" transform="${at(m.put)}" cy="-1" r="35"/>` : '')).join('');
+  const markHtml = m => `<path class="last" transform="${at(m.at)}" d="${Art.HEX}"/>` + (m.put && m.put !== m.at ? `<circle class="last" transform="${at(m.put)}" cy="-1" r="35"/>` : '');
+  const freshHtml = seat => fresh(seat).map(markHtml).join('');
   let lookedAt = 0; // сколько ходов было в партии, когда я последний раз видел весь стол
   const unseen = () => {
     if (lookedAt > room.laid.length) lookedAt = 0; // началась новая партия
@@ -777,6 +898,7 @@
   function look(seat) { // seat — чей парк открыть, null — весь стол
     atTable = seat === null; toTable = false;
     view = atTable ? Math.max(room.seat, 0) : seat;
+    past = past === null || atTable ? null : moves(view).length || null; // листали ходы: у другого игрока начинаем с последнего
     cam.auto = true;
     if ($('sheet').open) $('sheet').close();
     render();
@@ -784,15 +906,16 @@
 
   function renderBoard() {
     if (atTable) return renderTable();
-    const s = S(), own = view === room.seat && acting(), p = s.players[view];
-    const board = own ? draftBoard().board : p.board;
+    const s = S(), old = past === null ? null : moves(view), step = old && old[past - 1]; // old: листаем ходы, парк показан в прошлом
+    const own = !old && view === room.seat && acting(), p = s.players[view];
+    const board = old ? (step ? step.now : old[0].was).players[view].board : own ? draftBoard().board : p.board;
     const g = (cls, k, inner, extra = '') => `<g class="${cls}" transform="${at(k)}" data-k="${k}" ${extra}>${inner}</g>`;
     const press = label => `role="button" tabindex="0" aria-label="${label}"`;
     const placing = own && draft.step === 'place', tokens = own && draft.step === 'token' && !draft.skip, open = tokens ? spots() : [];
     let html = placing ? E.frontier(p.board).filter(k => k !== draft.at).map(k => g('slot', k, `<path d="${Art.hex(4)}"/>`, press('Место ' + k))).join('') : '';
     html += tilesHtml(board, view, (k, inner, extra) => g(own && k === draft.at ? 'ghost' : '', k, inner +
       (tokens && !open.includes(k) ? `<path class="veil ${board[k].token === null ? '' : 'light'}" d="${Art.hex(0, 5)}"/>` : ''), extra));
-    if (!own || !draft.at) html += freshHtml(view);
+    if (old) html += step ? markHtml(step) : ''; else if (!own || !draft.at) html += freshHtml(view);
     if ((placing || (own && draft.step === 'mark')) && draft.at) html += `<path class="pick" transform="${at(draft.at)}" d="${Art.HEX}"/>`;
     if (tokens) html += open.map(k => g('spot' + (k === draft.put ? ' on' : ''), k, `<path d="${Art.HEX}"/>`, press('Тайл ' + k))).join('');
     html += gainHtml(view, 1);
@@ -817,13 +940,18 @@
     if (atTable) { cam.x = cam.y = 0; cam.k = 1; return place(smooth); } // раскладка стола уже в пикселях экрана
     const box = $('stage').getBoundingClientRect(), b = S().players[view].board;
     if (!box.width) return;
-    const own = view === room.seat && acting();
+    const own = view === room.seat && acting(), low = past === null ? 0 : $('replay').offsetHeight + 8; // снизу полоска ходов
     const cells = Object.keys(b);
     if (own && draft.step === 'place') cells.push(...E.frontier(b)); else if (own && draft.at) cells.push(draft.at);
     const [x0, y0, x1, y1] = bounds(cells);
-    cam.k = Math.min(box.width / (x1 - x0), box.height / (y1 - y0), 1.5);
-    cam.x = box.width / 2 - cam.k * (x0 + x1) / 2;
-    cam.y = box.height / 2 - cam.k * (y0 + y1) / 2;
+    const aim = low => {
+      cam.k = Math.min(box.width / (x1 - x0), (box.height - low) / (y1 - y0), 1.5);
+      cam.x = box.width / 2 - cam.k * (x0 + x1) / 2;
+      cam.y = (box.height - low) / 2 - cam.k * (y0 + y1) / 2;
+    };
+    aim(low);
+    const b0 = $('replayBtn'), right = 8 + b0.offsetWidth, top = box.height - 8 - b0.offsetHeight; // кнопка «Ходы» в углу не должна закрывать тайл
+    if (!b0.hidden && cells.some(k => { const [x, y] = Art.centre(...E.parse(k)); return cam.x + (x - 40) * cam.k < right && cam.y + (y + 44) * cam.k > top; })) aim(b0.offsetHeight + 12);
     place(smooth && !fx.deal);
   }
   function zoom(f, px, py) {
@@ -831,6 +959,53 @@
     cam.x = px - (px - cam.x) * r; cam.y = py - (py - cam.y) * r;
     cam.k = k; cam.auto = false; place();
   }
+  // Ходы партии с состоянием до и после каждого. Собираются из журнала, когда их впервые просят показать.
+  let tape = {};
+  function moves(seat) {
+    if (tape.room !== room || tape.n !== room.events.length) {
+      let s = null, list = [];
+      for (const e of room.events) {
+        const was = s;
+        s = E.reduce(s, e);
+        if (e.action.t === 'start' && s && !s.moves) list = [];
+        else if (s && was && s.last !== was.last && s.last.at) list.push({ ...s.last, was, now: s });
+      }
+      tape = { room, n: room.events.length, list };
+    }
+    return tape.list.filter(m => m.seat === seat);
+  }
+  const holding = () => view === room.seat && acting() && draft.step !== 'pick'; // тайл в руке: своё поле занято ходом
+  const gained = n => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n)}<i class="vh"> ${points(Math.abs(n)).split(' ')[1]}</i>`; // места мало: слово «очки» только вслух
+  function rewind(to) {
+    const list = moves(view), forth = past !== null && to === past + 1;
+    past = Math.max(0, Math.min(list.length, to));
+    if (forth && past) { fx.tile = list[past - 1].at; fx.chip = list[past - 1].put; } // вперёд ход разыгрывается заново
+    renderPast(); renderBoard();
+    fx = {};
+  }
+  function renderPast() {
+    if (atTable || holding() || !room.laid.some(m => m.seat === view)) past = null;
+    $('replayBtn').hidden = past !== null || atTable || holding() || !room.laid.some(m => m.seat === view);
+    $('replay').hidden = past === null;
+    $('stage').classList.toggle('rewind', past !== null);
+    if (past === null) return;
+    const list = moves(view), m = list[past - 1], made = list.slice(0, past).filter(x => x.t === 'turn').length, all = list.filter(x => x.t === 'turn').length;
+    const what = !m ? '' : m.t === 'key' ? 'тайл со звездой' : [
+      m.put ? X.ANIMALS[m.now.players[view].board[m.put].token].one : 'без фишки',
+      m.now.players[view].board[m.at].mark !== undefined && 'веха',
+      counting() && gained(E.score(m.now).rows[view].total - E.score(m.was).rows[view].total),
+    ].filter(Boolean).join(', ');
+    paint($('replayText'), !m ? '<b>Начало партии</b>' : `<b>${m.t === 'key' ? 'Подготовка' : m.t === 'spare' ? 'Из запаса' : `Ход ${made} из ${all}`}</b> <span>${what}</span>`);
+    $('replayAt').max = list.length; $('replayAt').value = past;
+    $('replayAt').setAttribute('aria-valuetext', $('replayText').textContent);
+    $('replay').querySelector('[data-act=pastBack]').disabled = !past;
+    $('replay').querySelector('[data-act=pastNext]').disabled = past === list.length;
+  }
+  $('replayAt').addEventListener('input', e => rewind(+e.target.value));
+  $('replayBtn').innerHTML = Art.past + 'Ходы';
+  for (const [act, icon] of [['pastBack', 'back'], ['pastNext', 'ahead'], ['pastEnd', 'cross']]) $('replay').querySelector(`[data-act=${act}]`).innerHTML = Art[icon];
+  $('sayBtn').innerHTML = Art.say + '<span>Фразы</span>';
+
   const mid = () => { const b = $('stage').getBoundingClientRect(); return [b.width / 2, b.height / 2]; };
   $('zin').onclick = () => zoom(1.3, ...mid());
   $('zout').onclick = () => zoom(1 / 1.3, ...mid());
@@ -887,10 +1062,12 @@
   /* ---------- Ряд ---------- */
 
   function renderMarket() {
-    const s = S(), active = acting() && !busy, wipe = draft.step === 'wipe' || draft.step === 'trade', token = draft.step === 'token', veha = draft.step === 'mark';
+    if (draft.spare) hold = null;
+    const s = S(), active = acting() && !busy && !hold, wipe = draft.step === 'wipe' || draft.step === 'trade', token = draft.step === 'token', veha = draft.step === 'mark';
     const chosen = active && (draft.step === 'place' || token || veha); // пара выбрана
     const tileLaid = (token && !draft.first) || veha, chipLaid = draft.put && (token || draft.first); // что уже ушло из ряда на поле
-    const canPick = active && !token && !veha && !chipLaid, from = source(), keys = keysPhase() && !draft.spare;
+    const canPick = active && !token && !veha && !chipLaid, from = hold ? hold.row : source(), keys = keysPhase() && !draft.spare;
+    const theirs = hold || (acting() ? null : theirPick()), taken = hold ? ' theirs taken' : ' theirs'; // чужая пара: выбирает или уже взял
     $('market').className = (active ? 'active' : '') + (token ? ' aiming' : '') + (keys ? ' keys' : '') + (from.tiles.length > 4 ? ' many' : '');
     $('market').style.setProperty('--n', token ? 4 : from.tiles.length);
     const hand = $('market').querySelector('.pair:has(.big)'), wasAt = hand && active ? hand.getBoundingClientRect().left : null;
@@ -899,11 +1076,13 @@
       const on = draft.tile === i, onT = wipe ? draft.marks.includes(j) : draft.token === j;
       const grow = x => (x ? ' big' + (fx.pick ? ' grow' : '') : chosen ? ' off' : '');
       const label = t ? 'Тайл: ' + listed(t.terr.map(x => X.TERRAINS[x]), 'и') + ', ' + t.animals.map(x => X.ANIMALS[x].one).join(', ') : '';
+      const his = !!theirs && theirs.tile === i, hisT = !!theirs && theirs.chip === j;
+      const tag = his || (hisT && theirs.tile === null) ? `<span class="tag${hold ? ' taken' : ''}">${esc(name(theirs.seat))}</span>` : '';
       const lit = onT && token ? ' lit' + (tileLaid ? ' alone' + (fx.lift ? ' lift' : '') : '') : '';
-      return `<div class="pair ${on && onT ? 'on' : ''}" style="--i:${i}">` +
+      return `<div class="pair ${on && onT ? 'on' : ''}" style="--i:${i}">${tag}` +
         (t && on && tileLaid ? `<span class="t gone"><svg class="hex" viewBox="-46 -52 92 108" aria-hidden="true"><path d="${Art.hex(3)}"/></svg></span>`
-          : t ? `<button type="button" class="t ${on ? 'on' : ''}${grow(on && chosen)} ${fx.tiles && fx.tiles[i] ? 'fresh' : ''}" data-tile="${i}" ${canPick && !wipe ? '' : 'disabled'} aria-label="${label}">${Art.tile(id)}</button>` : '<span class="t"></span>') +
-        (a === null || (onT && chipLaid) ? '' : `<button type="button" style="--c:${Art.color(a)}" class="f ${onT ? 'on' : ''}${grow(onT && chosen)}${lit} ${fx.tokens && fx.tokens[j] ? 'fresh' : ''}" data-token="${j}" ${canPick ? '' : 'disabled'} aria-label="Фишка: ${X.ANIMALS[a].one}">${Art.animal(a)}</button>`) + '</div>';
+          : t ? `<button type="button" class="t ${on ? 'on' : ''}${his ? taken : ''}${grow(on && chosen)} ${fx.tiles && fx.tiles[i] ? 'fresh' : ''}" data-tile="${i}" ${canPick && !wipe ? '' : 'disabled'} aria-label="${label}">${Art.tile(id)}</button>` : '<span class="t"></span>') +
+        (a === null || (onT && chipLaid) ? '' : `<button type="button" style="--c:${Art.color(a)}" class="f ${onT ? 'on' : ''}${hisT ? taken : ''}${grow(onT && chosen)}${lit} ${fx.tokens && fx.tokens[j] ? 'fresh' : ''}" data-token="${j}" ${canPick ? '' : 'disabled'} aria-label="Фишка: ${X.ANIMALS[a].one}">${Art.animal(a)}</button>`) + '</div>';
     };
     paint($('market'), (token ? pair(draft.tile, draft.token) + aim(from.tokens[draft.token]) : from.tiles.map((_, i) => pair(i, i)).join('')) + (keys ? `<div class="peek"><span>Первый ряд</span>${s.row.tiles.map((id, i) => `<i>${Art.tile(id)}${Art.animal(s.row.tokens[i])}</i>`).join('')}</div>` : ''));
     const now = $('market').querySelector('.pair:has(.big)'), dx = wasAt === null || !now ? 0 : wasAt - now.getBoundingClientRect().left;
@@ -916,7 +1095,7 @@
   }
   $('market').onclick = e => {
     const b = e.target.closest('button');
-    if (!b || !acting() || busy) return;
+    if (!b || !acting() || busy || hold) return;
     const isTile = b.dataset.tile !== undefined, i = +(isTile ? b.dataset.tile : b.dataset.token);
     if (draft.step === 'wipe' || draft.step === 'trade') {
       draft.marks = draft.marks.includes(i) ? draft.marks.filter(x => x !== i) : [...draft.marks, i];
@@ -954,7 +1133,7 @@
     if (s.over) {
       text = counting() ? 'Партия завершена' : 'Посчитайте очки и сверьтесь'; b = btn('results', counting() ? 'Итоги' : 'Показать итоги', 'main');
     } else if (!acting()) {
-      text = room.seat < 0 ? 'Вы зритель' : room.offline ? 'Нет связи, пробую снова' : here(s.turn) === false ? `${esc(name(s.turn))} сейчас не в сети` : view !== room.seat || atTable ? missed().some(m => atTable || m.seat === view) ? 'Обведено то, что сыграли после вашего хода' : 'Пока можно рассмотреть чужие парки' : 'Пока можно рассмотреть чужие парки';
+      text = room.seat < 0 ? 'Вы зритель' : room.offline ? 'Нет связи, пробую снова' : here(s.turn) === false ? `${esc(name(s.turn))} сейчас не в сети` : theirPick() ? (s.phase ? 'Подсвечен тайл, который выбирают сейчас' : 'Подсвечена пара, которую выбирают сейчас') : view !== room.seat || atTable ? missed().some(m => atTable || m.seat === view) ? 'Обведено то, что сыграли после вашего хода' : 'Пока можно рассмотреть чужие парки' : 'Пока можно рассмотреть чужие парки';
       if (spareOpen()) b = spareBtn();
       if (room.seat >= 0 && !s.players[room.seat].out && Bell.state() !== 'on') b += btn('bell', Art.bellOff + 'Позвать, когда мой ход');
       if (E.canDrop(s, room.seat, now())) {
@@ -1017,6 +1196,10 @@
     paint($('action'), `${steps}<p>${text}</p><div class="btns">${b}</div>`);
   }
   const ACTS = {
+    past: () => { cam.auto = true; rewind(moves(view).length); if (keyboard) $('replayAt').focus(); },
+    pastBack: () => rewind(past - 1),
+    pastNext: () => rewind(past + 1),
+    pastEnd: () => { past = null; cam.auto = true; render(); if (keyboard) $('replayBtn').focus(); },
     results: () => { revealed = true; render(); openSheet('results'); },
     drop: () => openSheet('drop'),
     dropGo: () => { $('sheet').close(); send({ t: 'drop' }); },
@@ -1075,6 +1258,7 @@
     if (!b || b.disabled) return;
     if (b.dataset.act) ACTS[b.dataset.act]();
     else if (b.dataset.sheet) openSheet(b.dataset.sheet);
+    else if (b.dataset.say) say(+b.dataset.say);
     else if (b.dataset.home !== undefined) goHome();
     else if (b.id === 'soloGo') soloGo();
     else if (b.dataset.room) openRoom(b.dataset.room);
@@ -1121,6 +1305,7 @@
     $('turn').className = (s.solo ? 'solo' : s.over ? 'over' : mine ? 'mine' : 'other') + ($('turn').classList.contains('nudge') ? ' nudge' : '');
     document.title = s.solo || s.over ? 'Швиль' : mine ? '● Ваш ход! Швиль' : `Ходит ${name(s.turn)}. Швиль`;
     renderBell();
+    $('sayBtn').hidden = !social();
     if (atTable) lookedAt = room.laid.length;
     const news = unseen();
     paint($('chips'), (s.n > 1 ? `<button type="button" data-table class="tbl ${atTable ? 'on' : ''}">${Art.table}${news ? `<i class="new" role="img" aria-label="новых ходов: ${news}">${news}</i>` : ''}<b>Весь стол</b></button>` : '') + s.players.map((p, i) => `<button type="button" data-seat="${i}" class="${!atTable && i === view ? 'on' : ''} ${!s.over && !s.solo && i === s.turn ? 'turn' : ''} ${p.out ? 'out' : ''}" ${!s.over && i === s.turn ? 'aria-description="сейчас ходит"' : ''}><b>${p.out ? '' : dot(i)}${esc(name(i))}</b>${counting() ? `<span class="n">${sc.rows[i].total}</span>` : ''}<span class="d" aria-label="${stars(p.drops)}">${Art.star()}${p.drops}</span></button>`).join(''));
@@ -1214,6 +1399,12 @@
         (live ? '<p class="note">Число справа: сколько карта даёт прямо сейчас.</p>' : '')];
     },
     cards: () => ['Цели', cardsHtml()],
+    say: () => {
+      const s = S(), mine = myTurn(), away = !s.over && !mine && here(s.turn) === false;
+      return ['Фразы', `<div class="phrases">${X.SAYS.map(([text, when], i) => when && (s.over || when !== (mine ? 'mine' : 'wait')) ? '' : `<button type="button" data-say="${i}">${text}</button>`).join('')}</div>` +
+        (away ? `<p class="note">${esc(name(s.turn))} не в сети. «${X.SAYS[X.HURRY][0]}» придёт уведомлением, если у игрока включён колокольчик.</p>` : '') +
+        `<label class="switch"><span>Показывать фразы соперников</span><input type="checkbox" role="switch" data-says ${store.get('says', true) === false ? '' : 'checked'}></label>`];
+    },
     bell: () => {
       const st = Bell.state(), seatLink = room && room.token ? btn('device', 'Скопировать личную ссылку') : '';
       if (st === 'ios') return ['Уведомления на iPhone', `<p>На iPhone уведомления приходят только в игру с экрана «Домой». Это делается один раз.</p>
@@ -1253,10 +1444,12 @@
   }, true);
   window.addEventListener('keydown', e => { if (['Tab', 'Enter', ' '].includes(e.key)) keyboard = true; }, true);
   window.addEventListener('pointerdown', () => { keyboard = false; }, true);
+  window.addEventListener('keydown', e => { if (e.key === 'Escape' && past !== null && !$('sheet').open) ACTS.pastEnd(); });
   $('sheetClose').onclick = () => $('sheet').close();
   $('sheet').onclick = e => { if (e.target === $('sheet')) $('sheet').close(); };
   document.addEventListener('change', e => {
     if (e.target.dataset.gammaSwitch !== undefined) return setGamma(e.target.checked);
+    if (e.target.dataset.says !== undefined) { store.set('says', e.target.checked); if (!e.target.checked) hush(); return; }
     if (e.target.dataset.live !== undefined) {
       const box = e.target.closest('#side, #sheetBody');
       live = e.target.checked; store.set('live', live);
@@ -1274,7 +1467,8 @@
     if (!S()) return;
     const el = document.activeElement, mark = keyboard && el && el.closest('#game') && ['act', 'tile', 'token', 'seat', 'table', 'k', 'park']
       .filter(n => el.dataset[n] !== undefined).map(n => `#game [data-${n}="${el.dataset[n]}"]:is(button:enabled, [tabindex])`)[0];
-    renderBar(); renderBoard(); renderMarket();
+    renderBar(); renderPast(); renderBoard(); renderMarket();
+    tellPick();
     paint($('side'), '<h2 class="vh">Цели партии</h2>' + cardsHtml());
     fx = {};
     const next = shownStep !== draft.step;

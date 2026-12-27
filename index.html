@@ -19,8 +19,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="stylesheet" href="fonts.css?v=14">
-<link rel="stylesheet" href="style.css?v=14">
+<link rel="stylesheet" href="fonts.css?v=15">
+<link rel="stylesheet" href="style.css?v=15">
 </head>
 <body data-screen="home">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="defs"></defs></svg>
@@ -103,26 +103,34 @@
     <svg id="board" role="group" aria-label="Карта игрока"><g id="world"></g></svg>
     <div class="zoom"><button type="button" id="zin" aria-label="Приблизить"></button><button type="button" id="zout" aria-label="Отдалить"></button><button type="button" id="zfit" aria-label="Показать всю карту"></button></div>
     <p id="boardNote"></p>
+    <button type="button" id="replayBtn" data-act="past" hidden></button>
+    <div id="replay" role="group" aria-label="Ходы игрока" hidden>
+      <button type="button" data-act="pastBack" aria-label="Предыдущий ход"></button>
+      <div><p id="replayText" aria-live="polite"></p><input type="range" id="replayAt" min="0" step="1" aria-label="Номер хода"></div>
+      <button type="button" data-act="pastNext" aria-label="Следующий ход"></button>
+      <button type="button" data-act="pastEnd" aria-label="Закрыть ходы"></button>
+    </div>
     <div id="call" aria-hidden="true">Ваш ход</div>
   </div>
   <button type="button" id="sideBtn" aria-controls="side"></button>
-  <div id="turn"><p id="status" aria-live="polite"></p></div>
+  <div id="turn"><p id="status" aria-live="polite"></p><button type="button" id="sayBtn" data-sheet="say" aria-label="Фразы" title="Фразы" hidden></button></div>
   <div id="market" aria-label="Общий ряд"></div>
   <div id="action"></div>
   <aside id="side" aria-label="Цели"></aside>
 </section>
 
 <dialog id="sheet" aria-labelledby="sheetTitle"><header><h2 id="sheetTitle"></h2><button type="button" id="sheetClose" aria-label="Закрыть"></button></header><div id="sheetBody"></div></dialog>
+<div id="says" popover="manual" aria-hidden="true"></div><p id="heard" class="vh" aria-live="polite"></p>
 <div id="toast" role="status"></div>
 <button id="fresh" type="button" hidden>Вышла новая версия. Обновить</button>
 
 <script>if (!window.CSS || !CSS.supports('color', 'light-dark(#000,#fff)')) document.body.insertAdjacentHTML('afterbegin', '<p style="margin:0;padding:14px 20px;background:#7c1f2c;color:#fff;font:18px/1.4 sans-serif">Браузер слишком старый, игра будет выглядеть неправильно. Нужны Safari 17.5, Chrome 123 или новее.</p>');</script>
 <script src="config.js"></script>
-<script src="engine.js?v=14"></script>
-<script src="art.js?v=14"></script>
-<script src="texts.js?v=14"></script>
-<script src="net.js?v=14"></script>
-<script src="bell.js?v=14"></script>
-<script src="app.js?v=14"></script>
+<script src="engine.js?v=15"></script>
+<script src="art.js?v=15"></script>
+<script src="texts.js?v=15"></script>
+<script src="net.js?v=15"></script>
+<script src="bell.js?v=15"></script>
+<script src="app.js?v=15"></script>
 </body>
 </html>
