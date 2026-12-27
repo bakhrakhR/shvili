@@ -35,10 +35,18 @@ h2 { font-size: 25px; line-height: 1.15 }
 h3 { font-size: 20px; line-height: 1.2 }
 .note { color: var(--soft); font-size: 17px }
 .screen { display: none }
-[data-screen=home] #home, [data-screen=lobby] #lobby { display: block; animation: fade .4s var(--ease) }
+[data-screen=home] #home, [data-screen=lobby] #lobby { display: block }
+.warm[data-screen=home] #home, .warm[data-screen=lobby] #lobby, .warm[data-screen=game] #game { animation: fade .2s ease-out } /* самый первый экран не проявляем: он должен появиться сразу */
 
 button, .button { font: 500 18px/1.2 "Alegreya Sans", "Gill Sans", Calibri, sans-serif; min-height: 46px; padding: 8px 18px; border: 1px solid light-dark(#9fada6, #5a6b64); border-radius: 10px; background: transparent; color: var(--ink); cursor: pointer; touch-action: manipulation; transition: background-color .15s, border-color .15s, transform .12s }
-button:not(:disabled):active, .button:active { transform: scale(.97) }
+button:not(:disabled, [aria-busy]):active, .button:active { transform: scale(.97); transition-duration: 80ms }
+/* в работе: кнопка остаётся яркой, крутится и говорит, что делает */
+button[aria-busy], button[aria-busy]:disabled { opacity: 1; cursor: progress }
+.spin { width: 17px; height: 17px; margin-right: 9px; vertical-align: -3px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; animation: spin .7s linear infinite }
+.spin circle { opacity: .3 }
+button .ui:not(:only-child) { flex: none }
+#copyLink .ui { display: inline-block; width: 18px; height: 18px; margin-right: 6px; vertical-align: -3px; stroke-width: 2.2 }
+#bell[aria-busy] .ui { animation: breathe 1s ease-in-out infinite }
 .button { display: inline-grid; place-items: center; text-decoration: none }
 @media (hover: hover) { button:not(:disabled):hover { border-color: var(--ink) } button.main:not(:disabled):hover, .button.main:hover { background: var(--go2); border-color: var(--go2) } }
 button.main, .button.main { background: var(--go); border-color: var(--go); color: var(--ongo) }
@@ -95,6 +103,7 @@ input:not([type=radio]) { width: 100%; min-height: 48px; padding: 8px 14px; font
 .call { display: inline-block; margin-right: 5px; padding: 2px 10px 3px; border-radius: 12px; background: var(--call); color: var(--oncall); font-style: normal; font-weight: 700 }
 .error { color: light-dark(#a3231a, #ff9a86); font-size: 17px; line-height: 1.3 }
 .error:empty { display: none }
+.error { animation: enter .2s var(--ease) }
 [aria-invalid=true]:not([type=radio]) { border-color: light-dark(#a3231a, #ff9a86) }
 .ends { justify-content: space-between }
 #joinCode { text-transform: uppercase; letter-spacing: .14em }
@@ -109,6 +118,7 @@ input:not([type=radio]) { width: 100%; min-height: 48px; padding: 8px 14px; font
 #lobbyPlayers { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line) }
 #lobbyPlayers li { padding: 12px 2px; border-bottom: 1px solid var(--line); font-weight: 500; font-size: 20px; overflow-wrap: anywhere }
 #lobbyPlayers .empty { color: var(--soft); font-weight: 400 }
+#lobbyPlayers .new { animation: enter .35s var(--ease) }
 #lobbyPlayers small { color: var(--soft); font-weight: 400; font-size: 16px; margin-left: 6px }
 .modes { border: 0; margin: 0; padding: 0; border-top: 1px solid var(--line) }
 .modes > label { display: flex; gap: 14px; align-items: center; padding: 11px 2px; border-bottom: 1px solid var(--line); cursor: pointer; font-size: 17px }
@@ -220,6 +230,7 @@ summary .ico { width: 34px; height: 37px }
 #world.glide { transition: transform .5s var(--ease) }
 .slot, .spot, .ghost { cursor: pointer }
 .slot path { fill: light-dark(#f7f8f4b0, #f3efe012); stroke: var(--mark); stroke-width: 1.5; stroke-opacity: .55; stroke-dasharray: 4 5; transition: fill .15s; animation: fade .35s both }
+.slot:active path { fill: light-dark(#cfe0d6, #f3efe060); stroke-opacity: 1; stroke-dasharray: none; transition-duration: 0s }
 .slot:hover path, .slot:focus-visible path { fill: light-dark(#ffffff, #f3efe038); stroke-opacity: 1; stroke-dasharray: none }
 .pick, .last { fill: none; pointer-events: none; stroke: var(--mark) }
 .pick { stroke-width: 4 }
@@ -231,6 +242,7 @@ circle.last { stroke-width: 4 }
 .spot path { fill: #fff0; stroke: var(--mark); stroke-width: 4; animation: pulse 1s ease-in-out infinite alternate }
 .spot.on path { animation: none }
 .spot:hover path, .spot:focus-visible path { fill: #ffffff38 }
+.spot:active path { fill: #ffffff80 }
 .gain { font: 500 40px/1 var(--serif); text-anchor: middle; fill: var(--ink); stroke: var(--panel); stroke-width: 8; stroke-linejoin: round; paint-order: stroke; pointer-events: none; animation: float 1.7s ease-out forwards }
 .body, .chip, .land { transform-box: view-box; transform-origin: 0 0 }
 .drop { animation: settle .34s var(--ease) }
@@ -257,7 +269,17 @@ circle.last { stroke-width: 4 }
 #says p { position: absolute; max-width: calc(100vw - 16px); padding: 7px 14px 8px; border-radius: 14px; background: var(--ink); color: var(--panel); font-size: 18px; font-weight: 500; line-height: 1.25; box-shadow: 0 4px 16px #0004; animation: say .3s var(--ease), fade .4s 9.6s reverse forwards }
 #says p::before { content: ""; position: absolute; top: -6px; left: var(--tail); width: 14px; height: 14px; margin-left: -7px; background: inherit; border-radius: 3px 0 0; transform: rotate(45deg) }
 #says .over::before { display: none }
-.phrases { display: flex; flex-wrap: wrap; gap: 8px }
+#says b { font-size: 34px; line-height: 38px; font-weight: 400; vertical-align: -5px }
+/* строка фраз под именем, на которое нажали */
+#quick { position: absolute; z-index: 3; top: 9px; max-width: min(100% - 16px, 620px); display: grid; grid-template-columns: minmax(0, 1fr) 46px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); box-shadow: 0 4px 16px #0003; animation: say .22s var(--ease) }
+#quick::before { content: ""; position: absolute; top: -7px; left: var(--tail); width: 12px; height: 12px; margin-left: -6px; border: solid var(--line); border-width: 1px 0 0 1px; background: var(--panel); transform: rotate(45deg) }
+#quick > div { display: flex; overflow-x: auto; scrollbar-width: none; border-radius: 14px 0 0 14px; padding: 0 14px 0 4px; mask: linear-gradient(90deg, #000 calc(100% - 26px), #0000) }
+#quick button { flex: none; min-height: 46px; padding: 0 10px; border: 0; white-space: nowrap }
+#quick > button { display: grid; place-items: center; padding: 0; border-left: 1px solid var(--line); border-radius: 0 14px 14px 0; color: var(--soft) }
+.emo { font-size: 26px; line-height: 1 }
+#quick .emo { width: 46px; padding: 0 }
+.phrases { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px }
+.phrases .emo { width: 50px; padding: 0 }
 /* солнце и луна: светлая и тёмная гамма */
 .gamma { position: relative; flex: none; display: inline-grid; place-items: center; width: 58px; height: 44px; color: var(--soft); cursor: pointer }
 .gamma input:not([type=radio]) { appearance: none; position: relative; width: 54px; height: 30px; min-height: 0; margin: 0; padding: 0; border: 1px solid light-dark(#b9c2ba, #4a5a53); border-radius: 15px; background: light-dark(#e3e8df, #131c1a); cursor: pointer }
@@ -274,6 +296,7 @@ circle.last { stroke-width: 4 }
 .park.turn .mat { stroke: var(--call); stroke-width: 5 }
 .park:focus-visible .mat { stroke: var(--mark); stroke-width: 3 }
 @media (hover: hover) { .park:hover .mat { fill: var(--panel) } }
+.park:active .mat { fill: var(--panel); stroke: var(--mark); stroke-width: 3 }
 .park.out > g:not(.plate) { opacity: .45 }
 .plate rect { fill: var(--panel); stroke: var(--line) }
 .plate text { font: 500 17px "Alegreya Sans", "Gill Sans", Calibri, sans-serif; fill: var(--ink) }
@@ -313,6 +336,21 @@ circle.last { stroke-width: 4 }
 .aim .pts li { min-width: 28px; padding: 0 7px; font-size: 16px; line-height: 1.2 }
 .aim .pts li:first-child { padding-left: 0; min-width: 20px }
 #market:not(.active) .t, #market:not(.active) .f { opacity: .6 }
+/* экран загрузки повторяет форму того, что откроется */
+[data-screen=wait] #wait { display: flex; flex-direction: column; height: 100dvh; max-width: 560px; margin: auto; padding: 14px }
+.brand { align-self: start; min-height: 44px; padding: 0 4px; border: 0; background: none; font: 500 26px/32px var(--serif) }
+#waitText { padding: 9px 0; text-align: center; color: var(--soft) }
+.sk { display: grid; gap: 12px; animation: breathe 1.4s ease-in-out infinite }
+.sk i { display: block; background: var(--line); border-radius: 8px }
+#wait .sk:not(.board, .row) { padding-top: 44px }
+.sk .big { height: 40px }
+.sk .half { width: 62% }
+.sk .field { height: 48px; border-radius: 10px }
+#wait[data-shape=lobby] :is(.board, .row), #wait[data-shape=game] .sk:not(.board, .row) { display: none }
+.sk.board { flex: 1; grid-template-columns: repeat(3, 92px); gap: 4px; place-content: center }
+.sk.board i, .sk.row i { aspect-ratio: .866; border-radius: 0; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%) }
+.sk.board i:nth-child(n+4) { translate: 48px -26px }
+.sk.row { grid-template-columns: repeat(4, minmax(0, 92px)); justify-content: center; padding-bottom: 150px }
 /* пара в руках соперника: янтарный, как и всё о том, чей ход */
 #market .pair .theirs { opacity: 1 }
 .pair .t.theirs .edge { fill: var(--call); stroke: var(--call); stroke-width: 9; transform: none }
@@ -396,13 +434,15 @@ tbody .ico[viewBox^="-12"] { height: 21px; color: light-dark(#a8700a, #e6b552) }
 td small { color: var(--soft); font-size: 15px }
 .sum td, .sum th { font: 500 27px/1 var(--serif); padding-block: 12px }
 
-#toast { position: fixed; left: 50%; top: 108px; translate: -50% -12px; width: max-content; max-width: min(92vw, 460px); padding: 11px 18px; border-radius: 10px; background: var(--ink); color: var(--paper); opacity: 0; pointer-events: none; transition: opacity .25s, translate .25s; z-index: 5; overflow-wrap: anywhere }
-#toast.on { opacity: 1; translate: -50% 0 }
+#toast { position: fixed; inset: 108px auto auto 50%; margin: 0; border: 0; translate: -50% 0; width: max-content; max-width: min(92vw, 460px); padding: 11px 18px; border-radius: 10px; background: var(--ink); color: var(--paper); font-size: 18px; line-height: 1.4; box-shadow: 0 6px 20px #0004; overflow-wrap: anywhere; cursor: pointer; animation: say .25s var(--ease) }
 #fresh { position: fixed; left: 50%; top: 58px; translate: -50% 0; width: max-content; max-width: 92vw; background: #7c1f2c; border-color: #7c1f2c; color: #fff; z-index: 6; box-shadow: 0 6px 20px #0003; animation: fade .3s }
 #fresh[hidden] { display: none }
 
 @keyframes say { from { opacity: 0; transform: translateY(-8px) scale(.9) } }
 @keyframes taken { to { opacity: 0; transform: translateY(-34px) } }
+@keyframes spin { to { transform: rotate(360deg) } }
+@keyframes breathe { 50% { opacity: .45 } }
+@keyframes enter { from { opacity: 0; transform: translateY(6px) } }
 @keyframes fade { from { opacity: 0 } }
 @keyframes call { 0% { opacity: 0; transform: scale(.7) } 14%, 72% { opacity: 1; transform: none } 100% { opacity: 0; transform: translateY(60px) scale(.8) } }
 @keyframes nudge { to { background-color: light-dark(#ffdf96, #ffd988) } }
@@ -425,7 +465,8 @@ td small { color: var(--soft); font-size: 15px }
 @keyframes rise { from { opacity: 0; transform: translateY(46px) } }
 @keyframes soar { from { transform: translate(-60px, 24px) } to { transform: translate(70px, -26px) } }
 
-@media (min-width: 620px) { .opts { grid-template-columns: repeat(4, 1fr) } }
+@media (min-width: 620px) { .opts { grid-template-columns: repeat(4, 1fr) }
+  #sheet[data-kind=results] .btns { position: sticky; bottom: -28px; margin: 0 -20px -28px; padding: 14px 20px 20px; border-top: 1px solid var(--line); background: var(--panel) } } /* таблица с дополнением выше экрана ноутбука, а кнопки видны сразу */
 @media (max-width: 380px) { #action button, #codeBox .btns > * { padding-inline: 12px } #action .turn { width: 46px; padding: 0 } .aim { font-size: 15px; line-height: 1.25 } #replay p { font-size: 15px } }
 @media (min-width: 1000px) {
   [data-screen=game] #game { grid-template: "top top" auto "chips side" auto "stage side" minmax(0, 1fr) "turn side" auto "market side" auto "action side" auto / minmax(0, 1fr) 384px }
@@ -470,4 +511,5 @@ td small { color: var(--soft); font-size: 15px }
   .aim p { display: none } /* места хватает только на название и таблицу, условие есть в «Целях» */
   #action { min-height: 0; border-left: 1px solid var(--line) }
 }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important }
+  .spin, .sk { animation: breathe 1.6s ease-in-out infinite !important } } /* работа всё равно видна, только без движения */

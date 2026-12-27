@@ -19,10 +19,11 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="stylesheet" href="fonts.css?v=15">
-<link rel="stylesheet" href="style.css?v=15">
+<link rel="stylesheet" href="fonts.css?v=16">
+<link rel="stylesheet" href="style.css?v=16">
 </head>
 <body data-screen="home">
+<script>/* пришли по ссылке: сразу экран загрузки, а не чужая главная */ if (/^#[A-Za-z0-9]{5}(-|$)/.test(location.hash)) document.body.dataset.screen = 'wait';</script>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="defs"></defs></svg>
 
 <section id="home" class="screen">
@@ -88,6 +89,16 @@
   </main>
 </section>
 
+<section id="wait" class="screen" role="main" aria-busy="true" data-shape="lobby">
+  <script>try { if (/game|over/.test(JSON.parse(localStorage.getItem('shvil.rooms'))[location.hash.slice(1, 6).toUpperCase()].state)) document.currentScript.parentNode.dataset.shape = 'game'; } catch { /* в этой комнате ещё не были */ }</script>
+  <h1 class="vh">Швиль</h1>
+  <button class="brand" type="button" data-home aria-label="Швиль, на главную">Швиль</button>
+  <div class="sk"><i class="big"></i><i class="big half"></i><i class="field"></i><i class="field"></i></div>
+  <div class="sk board"><i></i><i></i><i></i><i></i><i></i></div>
+  <p id="waitText" role="status">Открываю комнату…</p>
+  <div class="sk row"><i></i><i></i><i></i><i></i></div>
+</section>
+
 <section id="game" class="screen" role="main">
   <h1 class="vh">Партия в «Швиль»</h1>
   <header class="top">
@@ -103,6 +114,7 @@
     <svg id="board" role="group" aria-label="Карта игрока"><g id="world"></g></svg>
     <div class="zoom"><button type="button" id="zin" aria-label="Приблизить"></button><button type="button" id="zout" aria-label="Отдалить"></button><button type="button" id="zfit" aria-label="Показать всю карту"></button></div>
     <p id="boardNote"></p>
+    <div id="quick" role="group" hidden></div>
     <button type="button" id="replayBtn" data-act="past" hidden></button>
     <div id="replay" role="group" aria-label="Ходы игрока" hidden>
       <button type="button" data-act="pastBack" aria-label="Предыдущий ход"></button>
@@ -119,18 +131,18 @@
   <aside id="side" aria-label="Цели"></aside>
 </section>
 
-<dialog id="sheet" aria-labelledby="sheetTitle"><header><h2 id="sheetTitle"></h2><button type="button" id="sheetClose" aria-label="Закрыть"></button></header><div id="sheetBody"></div></dialog>
+<dialog id="sheet" aria-labelledby="sheetTitle"><header><h2 id="sheetTitle"></h2><button type="button" id="sheetClose" aria-label="Закрыть"></button></header><div id="sheetBody"></div><p id="heardIn" class="vh" aria-live="polite"></p></dialog>
 <div id="says" popover="manual" aria-hidden="true"></div><p id="heard" class="vh" aria-live="polite"></p>
-<div id="toast" role="status"></div>
+<div id="toast" popover="manual"></div>
 <button id="fresh" type="button" hidden>Вышла новая версия. Обновить</button>
 
 <script>if (!window.CSS || !CSS.supports('color', 'light-dark(#000,#fff)')) document.body.insertAdjacentHTML('afterbegin', '<p style="margin:0;padding:14px 20px;background:#7c1f2c;color:#fff;font:18px/1.4 sans-serif">Браузер слишком старый, игра будет выглядеть неправильно. Нужны Safari 17.5, Chrome 123 или новее.</p>');</script>
 <script src="config.js"></script>
-<script src="engine.js?v=15"></script>
-<script src="art.js?v=15"></script>
-<script src="texts.js?v=15"></script>
-<script src="net.js?v=15"></script>
-<script src="bell.js?v=15"></script>
-<script src="app.js?v=15"></script>
+<script src="engine.js?v=16"></script>
+<script src="art.js?v=16"></script>
+<script src="texts.js?v=16"></script>
+<script src="net.js?v=16"></script>
+<script src="bell.js?v=16"></script>
+<script src="app.js?v=16"></script>
 </body>
 </html>

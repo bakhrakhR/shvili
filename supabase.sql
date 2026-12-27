@@ -192,12 +192,12 @@ begin
   return true;
 end $$;
 
--- Готовая фраза. Хранится только последняя, не чаще раза в три секунды.
+-- Готовая фраза: номер строки, плюс 100 × (место + 1), если сказано кому-то одному. Хранится только последняя, не чаще раза в три секунды.
 create or replace function public.shvil_say(p_code text, p_token text, p_say int) returns boolean
 language plpgsql security definer set search_path = '' as $$
 declare s int := public.shvil_seat(p_code, p_token);
 begin
-  if p_say is null or p_say not between 0 and 99 then raise exception 'action'; end if;
+  if p_say is null or p_say not between 0 and 699 then raise exception 'action'; end if;
   update public.shvil_players set seen = now(), say = p_say, said = clock_timestamp()
     where code = p_code and seat = s and (said is null or said < clock_timestamp() - interval '3 seconds');
   return found;

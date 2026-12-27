@@ -63,14 +63,31 @@
   const crowd = r => r.names.map((_, i) => here(i)).join(); // чтобы заметить перемену
 
   let toastTimer = 0;
-  function toast(text) {
-    $('toast').textContent = text;
-    $('toast').classList.add('on');
+  // Сообщение лежит в верхнем слое, чтобы не прятаться под открытым окном. Ошибка держится дольше, нажатие её убирает.
+  function toast(text, ms = 4200) {
+    const t = $('toast');
+    if (t.matches(':popover-open')) t.hidePopover();
+    t.textContent = text;
+    aloud(text);
+    t.classList.add('on');
+    t.showPopover();
     underSays();
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => $('toast').classList.remove('on'), 4200);
+    toastTimer = setTimeout(hushToast, ms);
   }
-  const fail = e => toast(X.ERRORS[e.code] || 'Сервер не ответил как ожидалось. Попробуйте ещё раз.');
+  const aloud = text => { $($('sheet').open ? 'heardIn' : 'heard').textContent = text; }; // под открытым окном экранный диктор ничего не читает
+  function hushToast() { $('toast').classList.remove('on'); if ($('toast').matches(':popover-open')) $('toast').hidePopover(); }
+  $('toast').onclick = hushToast;
+  const fail = e => toast(X.ERRORS[e.code] || 'Сервер не ответил как ожидалось. Попробуйте ещё раз.', 10e3);
+  // Кнопка в работе: не бледнеет, держит ширину и говорит, что делает. Возвращает функцию «готово».
+  function work(b, text) {
+    if (!b) return () => {};
+    const rest = b.innerHTML, width = b.style.minWidth;
+    b.style.minWidth = b.offsetWidth + 'px';
+    b.setAttribute('aria-busy', 'true');
+    if (text) b.innerHTML = Art.spin + esc(text);
+    return () => { b.removeAttribute('aria-busy'); b.style.minWidth = width; if (text) b.innerHTML = rest; };
+  }
   // Меняем разметку, только если она изменилась: иначе кнопка исчезает прямо под пальцем.
   const painted = new WeakMap();
   const paint = (el, html) => { if (painted.get(el) !== html) { el.innerHTML = html; painted.set(el, html); } };
@@ -78,7 +95,7 @@
   const show = screen => {
     const moved = document.body.dataset.screen !== screen;
     document.body.dataset.screen = screen;
-    if (moved) scrollTo(0, 0); // прежний экран могли пролистать, новый начинается сверху
+    if (moved) { document.body.classList.add('warm'); scrollTo(0, 0); } // прежний экран могли пролистать, новый начинается сверху; самый первый показываем без проявления
     if (screen !== 'game') document.title = 'Швиль';
   };
 
@@ -155,6 +172,7 @@
     before = s;
     if (!keep && !s.over && !(fx.gain && myTurn() && view !== room.seat)) view = room.seat < 0 ? s.turn : first || myTurn() ? Math.max(room.seat, 0) : view;
     if (view !== was || myTurn() || !s.moves) past = null;
+    if (view !== was || !s.moves) hideQuick();
     if (view !== was) cam.auto = true;
     if (s.auto && !first && (!l || l.t === 'turn' || l.t === 'cull' || l.t === 'wipe')) toast('Выпали четыре одинаковые фишки, ряд обновлён.');
     if ($('sheet').dataset.kind === 'results' && !s.over) $('sheet').close();
@@ -237,6 +255,8 @@
   const refusal = a => a.t === 'start' ? (S() && !S().over ? 'over' : null)
     : a.t === 'drop' ? (E.canDrop(S(), room.seat, now()) ? null : 'turn') : E.illegal(S(), room.seat, a);
 
+  const DOING = { turn: 'Завершаю ход…', key: 'Кладу тайл…', spare: 'Кладу пару…', start: 'Раскладываю…', drop: 'Продолжаю…' };
+  let pressed = ''; // какую кнопку нажали: на ней и видно, что ход уходит
   async function send(action) {
     if (busy) return;
     const r = room, no = refusal(action);
@@ -246,9 +266,9 @@
       toast(X.ERRORS.stale);
       return render();
     }
-    const job = busy = {}, slow = setTimeout(() => {
+    const job = busy = { act: { againGo: 'again', dropGo: 'drop' }[pressed] || pressed, text: DOING[action.t] || 'Меняю…' }, slow = setTimeout(() => {
       const p = busy === job && S() && $('action').querySelector('p');
-      if (p) { p.textContent = 'Отправляю, связь медленная'; painted.delete($('action')); }
+      if (p) { p.textContent = 'Связь медленная, ход отправляется'; painted.delete($('action')); }
     }, 900);
     if (S()) render(); else if (!r.local) renderLobby();
     const had = S() && !S().over ? S().turn : null; // чей ход был до действия
@@ -276,6 +296,7 @@
     const s = r.state;
     if (r.push && s && !s.over && s.turn !== r.seat && s.turn !== had) Net.poke(r.code, r.token, s.turn, r.events.length - 1);
     if (room !== r) return;
+    if (!r.local) note(r);
     if (S()) afterEvents(); else if (room) renderLobby();
   }
 
@@ -383,8 +404,10 @@
   window.addEventListener('pointerdown', () => { for (const x of [...$('says').children]) if (Date.now() - x.dataset.at > 3000) x.remove(); }, { capture: true, passive: true });
   function speak(seat, n) {
     const layer = $('says'), chip = $('chips').querySelector(`[data-seat="${seat}"]`);
-    if (!X.SAYS[n] || !chip) return;
-    const words = X.SAYS[n][0], bar = $('chips').getBoundingClientRect(), at = chip.getBoundingClientRect();
+    const to = Math.floor(n / 100) - 1, line = X.SAYS[n % 100]; // номер строки + 100 × (место + 1), если сказано одному
+    if (!line || !chip) return;
+    const whom = to >= 0 && S().n > 2 && S().players[to] ? name(to) : '', call = t => whom ? `${whom}, ${t[0].toLowerCase()}${t.slice(1)}` : t;
+    const words = line[2] ? whom && whom + ' ' : call(line[0]), smile = line[2] ? `<b>${line[0]}</b>` : '', bar = $('chips').getBoundingClientRect(), at = chip.getBoundingClientRect();
     const left0 = bar.left + $('chips').querySelector('.tbl').offsetWidth, inView = at.left >= left0 - 8 && at.right <= bar.right + 8;
     for (const x of layer.querySelectorAll(`[data-from="${seat}"]`)) x.remove();
     const over = $('sheet').open; // открыто окно: строка игроков под ним, показываем над окном и с именем
@@ -393,17 +416,17 @@
     const el = document.createElement('p');
     el.dataset.from = seat;
     el.className = over ? 'over' : '';
-    el.textContent = inView && !over ? words : `${name(seat)}: ${words}`; // имени на экране нет, называем его сами
+    el.innerHTML = (inView && !over ? '' : esc(name(seat)) + ': ') + esc(words) + smile; // имени на экране нет, называем его сами
     layer.append(el);
     const w = el.offsetWidth, h = el.offsetHeight + 8, mid = over ? innerWidth / 2 : Math.min(bar.right - 24, Math.max(left0 + 16, at.left + at.width / 2));
     const left = Math.max(8, Math.min(innerWidth - w - 8, mid - w / 2));
     const near = [...layer.children].filter(x => x !== el && x.offsetLeft < left + w + 6 && x.offsetLeft + x.offsetWidth > left - 6).map(x => x.offsetTop);
-    let top = over ? 8 : bar.bottom + 9;
+    let top = over ? 8 : bar.bottom + 9 + ($('quick').hidden ? 0 : $('quick').offsetHeight + 10);
     while (near.some(y => Math.abs(y - top) < h - 2)) top += h; // offsetTop округлён, отсюда запас в 2 px
     el.style.left = left + 'px'; el.style.top = top + 'px'; el.style.setProperty('--tail', mid - left + 'px');
     el.dataset.at = Date.now();
     underSays();
-    if (seat !== room.seat) $('heard').textContent = `${name(seat)}: ${words}`;
+    if (seat !== room.seat) aloud(`${name(seat)}: ${words}${line[2] || ''}`);
     setTimeout(() => { el.remove(); if (!layer.children.length && layer.matches(':popover-open')) layer.hidePopover(); }, SAY_MS);
   }
   function hear() { // новые фразы соперников; при входе в игру показываем только самые свежие
@@ -417,29 +440,49 @@
       r.heard.add(key);
       if (x.seat === r.seat || store.get('says', true) === false || (first && now() - x.at > 20e3)) continue;
       speak(x.seat, x.say);
-      if (x.say === X.HURRY && myTurn()) { shout(); if (Bell.state() === 'on' && navigator.vibrate) navigator.vibrate(180); }
+      if (x.say % 100 === X.HURRY && myTurn()) { shout(); if (Bell.state() === 'on' && navigator.vibrate) navigator.vibrate(180); }
     }
   }
-  let saidAt = -1e9;
-  async function say(n) {
-    $('sheet').close();
-    const r = room, s = S();
+  // Своя фраза видна сразу. База принимает одну в три секунды, поэтому частые нажатия не отвергаем:
+  // уходит последняя, как только можно.
+  let saidAt = -1e9, saying = null, sayNext = null;
+  function say(n) {
+    const to = sayTo, chip = keyboard && $('chips').querySelector(`[data-seat="${view}"]`);
+    $('sheet').close(); hideQuick();
+    if (chip) chip.focus();
     if (!social()) return;
-    if (performance.now() - saidAt < 3500) return toast('Фразы можно посылать раз в несколько секунд.');
-    saidAt = performance.now();
-    speak(r.seat, n);
-    const seat = s.turn, who = name(seat), idx = r.events.length - 1, hurry = n === X.HURRY && !s.over && seat !== r.seat;
-    try { await Net.say(r.code, r.token, n); } catch (e) {
+    sayNext = n + (to >= 0 ? 100 * (to + 1) : 0);
+    speak(room.seat, sayNext);
+    if (saying !== room) pump(saying = room);
+  }
+  async function pump(r) {
+    while (sayNext !== null) {
+      await new Promise(done => setTimeout(done, saidAt + 3200 - performance.now()));
+      if (room !== r) break;
+      const n = sayNext;
+      sayNext = null;
+      await tell(r, n);
+      saidAt = performance.now(); // считаем от ответа: запрос мог идти долго
+    }
+    if (saying === r) saying = null;
+  }
+  async function tell(r, n) {
+    const s = S(), seat = s.turn, who = name(seat), idx = r.events.length - 1, hurry = n % 100 === X.HURRY;
+    if (hurry && (s.over || seat === r.seat)) return; // пока ждали своей очереди, он уже сходил
+    try {
+      await Net.say(r.code, r.token, n).catch(e => { if (e.code === 'action' && n > 99) return Net.say(r.code, r.token, n % 100); throw e; }); // прежняя база обращений не знает
+    } catch (e) {
       if (room !== r) return;
-      hush();
-      return toast(e.code === 'network' ? 'Нет связи, фраза не ушла.' : 'Фраза не ушла. Попробуйте ещё раз.');
+      for (const x of $('says').querySelectorAll(`[data-from="${r.seat}"]`)) x.remove(); // показали заранее, а она не ушла
+      return toast(e.code === 'network' ? 'Нет связи, фраза не ушла.' : 'Фраза не ушла. Попробуйте ещё раз.', 10e3);
     }
     if (!hurry) return;
-    const a = await Net.nudge(r.code, r.token, seat, idx).catch(() => ({}));
-    if (room !== r) return;
-    if (a.sent) toast(`Отправили уведомление: ${who}.`);
-    else if (a.skip === 'soon') toast('Уведомление уже отправляли. Следующее можно через пару минут.');
-    else if (a.of === 0) toast(`${who} не в игре, и уведомления не включены. Напишите в мессенджере.`);
+    Net.nudge(r.code, r.token, seat, idx).catch(() => ({})).then(a => {
+      if (room !== r) return;
+      if (a.sent) toast(`Отправили уведомление: ${who}.`);
+      else if (a.skip === 'soon') toast('Уведомление уже отправляли. Следующее можно через пару минут.');
+      else if (a.of === 0) toast(`${who} не в игре, и уведомления не включены. Напишите в мессенджере.`, 8e3);
+    });
   }
 
   /* ---------- Вход и комнаты ---------- */
@@ -461,7 +504,7 @@
   };
   const setHash = h => history.replaceState(null, '', location.href.split('#')[0] + (h ? '#' + h : ''));
 
-  function reset() { visit++; busy = false; seenMoves = shownOver = -1; revealed = false; before = null; view = lookedAt = 0; atTable = toTable = false; cam.auto = true; draft = {}; past = hold = null; told = ''; hush(); }
+  function reset() { visit++; busy = false; seenMoves = shownOver = -1; revealed = false; before = null; view = lookedAt = 0; atTable = toTable = false; cam.auto = true; draft = {}; past = hold = null; told = ''; hush(); hideQuick(); sayNext = null; }
   function enter(data) {
     if (room && room.code !== data.code) leave(room);
     room = { local: false, code: data.code, token: data.token || null, seat: data.seat ?? -1, names: [], events: [], laid: [], state: null, started: false, skew: 0 };
@@ -475,37 +518,46 @@
     code = code.toUpperCase();
     if (!Net.ready) return goHome('Онлайн ещё не настроен: заполните config.js.');
     const saved = store.get('rooms', {})[code];
+    const known = !form && tables[code]; // журнал уже читали на главной: открываем сразу, свежее догонит
     enter({ code, ...(saved || {}) });
-    const v = visit, slow = setTimeout(() => toast('Открываю комнату…'), 600);
+    const v = visit;
+    if (known) { room.names = known.names; addEvents(known.events, room); if (S()) afterEvents(); else renderLobby(); }
+    else if (!form) {
+      $('wait').dataset.shape = saved && /game|over/.test(saved.state) ? 'game' : 'lobby';
+      $('waitText').textContent = `Открываю комнату ${code}…`;
+      show('wait');
+    }
     try { await pull(); } catch (e) {
       if (visit !== v) return;
-      if (e.code === 'room') forget(code);
-      if (form) { $('toast').classList.remove('on'); goHome(); return complain(form, e); }
-      goHome(e.code === 'network' ? 'Нет связи. Обновите страницу, и комната откроется.' : X.ERRORS[e.code] || 'Не получилось открыть комнату.');
+      if (e.code === 'room') { if (known) return closed(room); forget(code); }
+      if (known && e.code === 'network') { room.offline = true; if (S()) renderBar(); else renderLobby(); loop(); return; }
+      if (form) { goHome(); return complain(form, e); }
+      goHome(e.code === 'network' ? 'Нет связи. Обновите страницу, и комната откроется.' : X.ERRORS[e.code] || 'Не получилось открыть комнату.', 10e3);
       if (e.code === 'network') setHash(code); // ссылка остаётся в адресе
       return;
-    } finally { clearTimeout(slow); }
+    }
     if (visit !== v) return;
-    if ($('toast').textContent === 'Открываю комнату…') $('toast').classList.remove('on');
     if (S()) { if (room.seat < 0) toast('Партия уже идёт, вы смотрите её как зритель.'); afterEvents(); }
     else renderLobby();
     loop();
     attachBell();
   }
 
-  function goHome(message) {
+  function goHome(message, ms) {
     clearTimeout(timer);
     leave(room);
     if (room && !room.local && !room.closed && room.events) tables[room.code] = { events: room.events, state: room.state, names: room.names }; // чтобы список сразу знал, чей там ход
+    hush(); hideQuick();
     room = null; busy = false; visit++;
     setHash('');
     if ($('sheet').open) $('sheet').close();
     renderHome();
-    if (message) toast(message);
+    if (message) toast(message, ms);
   }
 
   function renderHome() {
     show('home');
+    for (const id of ['createForm', 'joinForm']) complain($(id), null); // прежняя ошибка уже ни о чём не говорит
     $('myName').value ||= store.get('name', '');
     if (Bell.home && !Object.keys(store.get('rooms', {})).length) $('joinForm').parentNode.prepend($('joinForm')); // у иконки на iPhone своя память: сначала войти в комнату
     const note = Net.isSecret ? 'В config.js вставлен секретный ключ. Замените его публичным: секретный открывает всю базу.'
@@ -570,16 +622,21 @@
 
   let closing = null; // код комнаты, которую просят закрыть
   function askClose(code) { closing = code; openSheet('close'); }
-  async function doClose() {
+  async function doClose(b) {
     const code = closing, saved = store.get('rooms', {})[code];
     if (busy || !saved) return;
     if (saved.seat === 0) {
+      const line = b.closest('#sheetBody').querySelector('.error');
+      line.textContent = '';
       busy = true;
+      const rest = work(b, 'Закрываю…');
       try { await Net.close(code, saved.token); }
       catch (e) {
-        busy = false;
-        if (e.code === 'setup') return toast('Обновите базу: выполните новый supabase.sql ещё раз.');
-        if (e.code !== 'token') return toast(e.code === 'network' ? 'Нет связи, комната не закрыта. Попробуйте ещё раз.' : 'Комната не закрылась. Попробуйте ещё раз.');
+        busy = false; rest();
+        if (e.code !== 'token') { // ключ не подошёл: комната уже не наша, просто убираем её из списка
+          line.textContent = e.code === 'setup' ? 'Обновите базу: выполните новый supabase.sql ещё раз.' : e.code === 'network' ? 'Нет связи, комната не закрыта. Попробуйте ещё раз.' : 'Комната не закрылась. Попробуйте ещё раз.';
+          return;
+        }
       }
       busy = false;
     }
@@ -664,7 +721,10 @@
     $('inviteBox').hidden = joined || !room.names.length; // гостю важнее, кто его позвал, чем код
     $('inviteTitle').textContent = `${name(0)} зовёт вас в «Швиль»`;
     if (!joined && !room.asked) { room.asked = true; $('guestName').value ||= store.get('name', ''); } // подставляем один раз, дальше поле ваше
-    paint($('lobbyPlayers'), room.names.map((n, i) => `<li>${dot(i)}${esc(n)}${i === room.seat ? ' <small>это вы</small>' : i === 0 ? ' <small>ведёт комнату</small>' : ''}</li>`).join('') +
+    const old = room.shown ?? room.names.length;
+    room.shown = room.names.length;
+    if (old < room.names.length) aloud(`${listed(room.names.slice(old), 'и')} за столом`);
+    paint($('lobbyPlayers'), room.names.map((n, i) => `<li${i >= old ? ' class="new"' : ''}>${dot(i)}${esc(n)}${i === room.seat ? ' <small>это вы</small>' : i === 0 ? ' <small>ведёт комнату</small>' : ''}</li>`).join('') +
       (room.names.length < 6 ? `<li class="empty">${room.names.length < 4 ? 'Свободное место' : 'Есть ещё место, с дополнением «Вехи»'}</li>` : ''));
     $('hostBox').hidden = $('lobbyClose').hidden = !host;
     if (host && !$('lobbyMode').firstChild) $('lobbyMode').innerHTML = modeForm('lm');
@@ -688,10 +748,20 @@
     form.querySelector('.error').textContent = text;
     form.querySelector('input').setAttribute('aria-invalid', !!text);
   }
-  for (const id of ['createForm', 'joinForm', 'nameForm']) $(id).addEventListener('input', e => complain(e.currentTarget, null));
+  for (const id of ['createForm', 'joinForm', 'nameForm']) {
+    $(id).addEventListener('input', e => complain(e.currentTarget, null));
+    $(id).addEventListener('invalid', e => { // поле пустое: говорим сами, браузер подсказал бы на языке телефона
+      e.preventDefault();
+      complain($(id), id === 'joinForm' ? 'Впишите код комнаты.' : 'Впишите имя, его увидят за столом.');
+      e.target.focus();
+    }, true);
+  }
+  const resting = new Map();
   const waiting = (form, on) => { // видно, что запрос ушёл
-    if (on) form.dataset.wait = 1; else delete form.dataset.wait;
-    form.querySelector('button').disabled = on;
+    const b = form.querySelector('button');
+    if (on) { form.dataset.wait = 1; resting.set(form, work(b, form.id === 'createForm' ? 'Создаю комнату…' : 'Вхожу…')); }
+    else { delete form.dataset.wait; (resting.get(form) || (() => {}))(); resting.delete(form); }
+    b.disabled = on;
   };
   $('createForm').onsubmit = async e => {
     e.preventDefault();
@@ -732,19 +802,31 @@
     } catch (err) {
       if (visit !== v) return;
       if (err.code === 'started') return openRoom(code);
-      if (err.code === 'room') return goHome(X.ERRORS.room);
+      if (err.code === 'room') return goHome(X.ERRORS.room, 10e3);
       complain(e.target, err);
     } finally { waiting(e.target, false); }
     if (visit !== v) return;
     if (S()) afterEvents(); else renderLobby();
     loop(); attachBell();
   };
-  $('startBtn').onclick = () => send(readMode('lm'));
-  async function copy(text, done) {
-    try { await navigator.clipboard.writeText(text); toast(done); }
-    catch { toast('Скопируйте вручную: ' + text); }
+  $('startBtn').onclick = () => { if (!busy) { const rest = work($('startBtn'), 'Раскладываю…'); send(readMode('lm')).finally(rest); } };
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); return true; }
+    catch { toast('Скопируйте вручную: ' + text, 10e3); return false; }
   }
-  $('copyLink').onclick = () => copy(link(room.code), 'Ссылка скопирована. Отправьте её друзьям.');
+  // Готово видно на самой кнопке: сообщение сверху закрывало бы код комнаты.
+  let copied = 0;
+  $('copyLink').onclick = async e => {
+    const b = e.currentTarget, field = $('linkText');
+    let ok = true;
+    try { await navigator.clipboard.writeText(field.value); } catch { field.select(); ok = document.execCommand('copy'); } // старый способ работает и без разрешения
+    if (!ok) return toast('Ссылка выделена в поле, скопируйте её вручную.', 10e3);
+    b.style.minWidth = b.offsetWidth + 'px';
+    b.innerHTML = Art.check + 'Готово';
+    aloud('Ссылка скопирована');
+    clearTimeout(copied);
+    copied = setTimeout(() => { b.textContent = 'Скопировать'; b.style.minWidth = ''; }, 1600);
+  };
   $('lobbyClose').onclick = () => askClose(room.code);
   $('linkText').onclick = e => e.target.select();
 
@@ -758,7 +840,7 @@
   $('soloBtn').onclick = () => openSheet('solo');
   const soloGo = () => {
     enterSolo(store.get('solo', []));
-    if (S()) afterEvents(); else goHome('Сохранённая партия не открылась. Начните новую.');
+    if (S()) afterEvents(); else goHome('Сохранённая партия не открылась. Начните новую.', 10e3);
   };
 
   /* ---------- Подсчёт для экрана ---------- */
@@ -896,6 +978,7 @@
     if (cam.auto) fit(); else place();
   }
   function look(seat) { // seat — чей парк открыть, null — весь стол
+    if (seat === null) hideQuick();
     atTable = seat === null; toTable = false;
     view = atTable ? Math.max(room.seat, 0) : seat;
     past = past === null || atTable ? null : moves(view).length || null; // листали ходы: у другого игрока начинаем с последнего
@@ -940,14 +1023,14 @@
     if (atTable) { cam.x = cam.y = 0; cam.k = 1; return place(smooth); } // раскладка стола уже в пикселях экрана
     const box = $('stage').getBoundingClientRect(), b = S().players[view].board;
     if (!box.width) return;
-    const own = view === room.seat && acting(), low = past === null ? 0 : $('replay').offsetHeight + 8; // снизу полоска ходов
+    const own = view === room.seat && acting(), low = past === null ? 0 : $('replay').offsetHeight + 8, head = $('quick').hidden ? 0 : $('quick').offsetHeight + 12; // снизу полоска ходов, сверху фразы
     const cells = Object.keys(b);
     if (own && draft.step === 'place') cells.push(...E.frontier(b)); else if (own && draft.at) cells.push(draft.at);
     const [x0, y0, x1, y1] = bounds(cells);
     const aim = low => {
-      cam.k = Math.min(box.width / (x1 - x0), (box.height - low) / (y1 - y0), 1.5);
+      cam.k = Math.min(box.width / (x1 - x0), (box.height - low - head) / (y1 - y0), 1.5);
       cam.x = box.width / 2 - cam.k * (x0 + x1) / 2;
-      cam.y = (box.height - low) / 2 - cam.k * (y0 + y1) / 2;
+      cam.y = head + (box.height - low - head) / 2 - cam.k * (y0 + y1) / 2;
     };
     aim(low);
     const b0 = $('replayBtn'), right = 8 + b0.offsetWidth, top = box.height - 8 - b0.offsetHeight; // кнопка «Ходы» в углу не должна закрывать тайл
@@ -1005,6 +1088,32 @@
   $('replayBtn').innerHTML = Art.past + 'Ходы';
   for (const [act, icon] of [['pastBack', 'back'], ['pastNext', 'ahead'], ['pastEnd', 'cross']]) $('replay').querySelector(`[data-act=${act}]`).innerHTML = Art[icon];
   $('sayBtn').innerHTML = Art.say + '<span>Фразы</span>';
+
+  // Нажали на имя: открывается парк, а под именем строка со смайликами и фразами. Второе нажатие её убирает.
+  let sayTo = -1; // кому говорим: место игрока или -1, если всем
+  const sayBtn = i => { const [text, , loud] = X.SAYS[i]; return `<button type="button" data-say="${i}" ${loud ? `class="emo" aria-label="Смайлик: ${loud}"` : ''}>${text}</button>`; };
+  const fits = i => { const when = X.SAYS[i][1]; return !when || (!S().over && when === (S().turn === room.seat ? 'mine' : 'wait')); };
+  function nick(seat) {
+    const q = $('quick'), again = !q.hidden && q.dataset.seat === String(seat), s = S();
+    hideQuick();
+    if (!again && social()) {
+      sayTo = seat === room.seat || s.n < 3 ? -1 : seat; // вдвоём и так понятно, кому
+      const list = [...(seat === s.turn && fits(X.HURRY) ? [X.HURRY] : []), ...X.SAY_QUICK];
+      q.innerHTML = `<div>${list.map(sayBtn).join('')}</div><button type="button" data-sheet="say" aria-label="Все фразы">${Art.say}</button>`;
+      q.dataset.seat = seat;
+      q.setAttribute('aria-label', sayTo < 0 ? 'Сказать за столом' : `Сказать: ${name(seat)}`);
+      q.hidden = false;
+    }
+    look(seat);
+    if (q.hidden) return;
+    const chip = $('chips').querySelector(`[data-seat="${seat}"]`).getBoundingClientRect(), box = $('stage').getBoundingClientRect(), w = q.offsetWidth;
+    const at = chip.left + chip.width / 2 - box.left, far = box.width - w - 8 - $('sideBtn').offsetWidth, left = Math.max(8, Math.min(far, at - w / 2)); // справа на компьютере кнопка целей
+    q.style.left = left + 'px';
+    q.style.setProperty('--tail', Math.max(18, Math.min(w - 18, at - left)) + 'px');
+    if (keyboard) q.querySelector('button').focus();
+  }
+  function hideQuick() { $('quick').hidden = true; sayTo = -1; }
+  window.addEventListener('pointerdown', e => { if (!$('quick').hidden && !e.target.closest('#quick, #chips')) hideQuick(); }, true);
 
   const mid = () => { const b = $('stage').getBoundingClientRect(); return [b.width / 2, b.height / 2]; };
   $('zin').onclick = () => zoom(1.3, ...mid());
@@ -1194,6 +1303,8 @@
     const steps = s.over || !acting() ? '' : stepBar();
     if (busy) b = b.replaceAll('<button ', '<button disabled ');
     paint($('action'), `${steps}<p>${text}</p><div class="btns">${b}</div>`);
+    const going = busy && busy.act && $('action').querySelector(`[data-act="${busy.act}"]`);
+    if (going) { work(going, busy.text); painted.delete($('action')); } // вид «в работе» в разметку не входит, следующая отрисовка его сотрёт
   }
   const ACTS = {
     past: () => { cam.auto = true; rewind(moves(view).length); if (keyboard) $('replayAt').focus(); },
@@ -1244,22 +1355,26 @@
       const a = readMode('sm');
       $('sheet').close(); setHash(''); enterSolo([]); send({ ...a, players: 1 });
     },
-    closeGo: () => doClose(),
+    closeGo: b => doClose(b),
     closeNo: () => $('sheet').close(),
-    bell: () => {
+    bell: b => {
       if (Bell.state() !== 'off') return openSheet('bell');
-      Bell.enable().then(ok => { renderBell(); if (S()) renderBar(); if (ok) attachBell(true); else if (Bell.state() === 'denied') openSheet('bell'); }, () => toast('Браузер не дал включить уведомления.'));
+      const rest = work(b, b.id === 'bell' ? '' : 'Включаю…');
+      Bell.enable().finally(rest).then(ok => { renderBell(); if (S()) renderBar(); if (ok) attachBell(true); else if (Bell.state() === 'denied') openSheet('bell'); }, () => toast('Браузер не дал включить уведомления.'));
     },
     bellOff: () => { $('sheet').close(); const r = room; Bell.disable(r).then(() => { if (r) r.bell = null; renderBell(); if (S()) renderBar(); }); },
-    device: () => copy(link(room.code + '-' + room.token), 'Личная ссылка скопирована. Не пересылайте её: по ней ходят за вас.'),
+    device: async () => { if (await copy(link(room.code + '-' + room.token))) toast('Личная ссылка скопирована. Не пересылайте её: по ней ходят за вас.', 8e3); },
   };
   document.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b || b.disabled) return;
-    if (b.dataset.act) ACTS[b.dataset.act]();
+    if (b.getAttribute('aria-busy')) return; // уже делаю
+    pressed = b.dataset.act || '';
+    if (b.dataset.act) ACTS[b.dataset.act](b);
     else if (b.dataset.sheet) openSheet(b.dataset.sheet);
     else if (b.dataset.say) say(+b.dataset.say);
     else if (b.dataset.home !== undefined) goHome();
+    else if (b.dataset.seat) nick(+b.dataset.seat);
     else if (b.id === 'soloGo') soloGo();
     else if (b.dataset.room) openRoom(b.dataset.room);
     else if (b.dataset.close) askClose(b.dataset.close);
@@ -1271,7 +1386,7 @@
       fx.chip = draft.at;
       if (!draft.first) { draft.step = 'token'; draft.put = null; draft.skip = false; fx.lift = true; }
       render();
-    } else if (b.dataset.seat) look(+b.dataset.seat);
+    }
     else if (b.dataset.table !== undefined) look(null);
   });
 
@@ -1401,7 +1516,7 @@
     cards: () => ['Цели', cardsHtml()],
     say: () => {
       const s = S(), mine = myTurn(), away = !s.over && !mine && here(s.turn) === false;
-      return ['Фразы', `<div class="phrases">${X.SAYS.map(([text, when], i) => when && (s.over || when !== (mine ? 'mine' : 'wait')) ? '' : `<button type="button" data-say="${i}">${text}</button>`).join('')}</div>` +
+      return [sayTo < 0 ? 'Фразы' : `Фразы: ${name(sayTo)}`, (s.over ? [X.SAY_GROUPS.at(-1), ...X.SAY_GROUPS.slice(0, -1)] : X.SAY_GROUPS).map(([title, list]) => `<h3>${title}</h3><div class="phrases">${list.filter(fits).map(sayBtn).join('')}</div>`).join('') +
         (away ? `<p class="note">${esc(name(s.turn))} не в сети. «${X.SAYS[X.HURRY][0]}» придёт уведомлением, если у игрока включён колокольчик.</p>` : '') +
         `<label class="switch"><span>Показывать фразы соперников</span><input type="checkbox" role="switch" data-says ${store.get('says', true) === false ? '' : 'checked'}></label>`];
     },
@@ -1423,12 +1538,14 @@
       const r = store.get('rooms', {})[closing] || {}, host = r.seat === 0;
       return [host ? `Закрыть комнату ${closing}?` : `Убрать комнату ${closing}?`,
         `<p>${host ? 'Комната и партия удалятся у всех игроков. Вернуть их нельзя.' : 'Она пропадёт только из вашего списка, остальные продолжат играть. Вернуться на своё место вы не сможете.'}</p>
+        <p class="error" role="alert"></p>
         <div class="btns">${btn('closeNo', 'Оставить')}${btn('closeGo', host ? 'Закрыть комнату' : 'Убрать из списка', 'main')}</div>`];
     },
     again: () => ['Ещё партия', modeForm('am') + `<div class="startbar">${btn('againGo', 'Начать', 'main')}</div>`],
   };
   function openSheet(kind) {
     const [title, html] = SHEETS[kind](), d = $('sheet');
+    $('quick').hidden = true; // адресат остаётся: строку раскрыли в полный список
     d.dataset.kind = kind;
     $('sheetTitle').textContent = title;
     $('sheetBody').innerHTML = html;
@@ -1437,13 +1554,15 @@
     // Пока открыта инструкция для iPhone, в адресе стоит личная ссылка: иконка запомнит именно её.
     if (kind === 'bell' && Bell.state() === 'ios' && room && room.token) setHash(room.code + '-' + room.token);
   }
-  $('sheet').addEventListener('close', () => { if (room && !room.local && location.hash.length > 6) setHash(room.code); });
+  $('sheet').addEventListener('close', () => { sayTo = -1; if (room && !room.local && location.hash.length > 6) setHash(room.code); });
   document.addEventListener('toggle', e => {
     const t = e.target.dataset && e.target.dataset.lands;
     if (t !== undefined) openLands[e.target.open ? 'add' : 'delete'](+t);
   }, true);
   window.addEventListener('keydown', e => { if (['Tab', 'Enter', ' '].includes(e.key)) keyboard = true; }, true);
   window.addEventListener('pointerdown', () => { keyboard = false; }, true);
+  document.addEventListener('touchstart', () => {}, { passive: true }); // без обработчика касаний Safari на iPhone не показывает нажатие (:active)
+  window.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('quick').hidden) { e.stopImmediatePropagation(); const seat = $('quick').dataset.seat; hideQuick(); $('chips').querySelector(`[data-seat="${seat}"]`).focus(); } }, true);
   window.addEventListener('keydown', e => { if (e.key === 'Escape' && past !== null && !$('sheet').open) ACTS.pastEnd(); });
   $('sheetClose').onclick = () => $('sheet').close();
   $('sheet').onclick = e => { if (e.target === $('sheet')) $('sheet').close(); };
@@ -1525,10 +1644,11 @@
   async function takeSeat(code, token, form = null) { // личная ссылка: место игрока определяется по журналу ключей на сервере
     if (!Net.ready) return openRoom(code);
     const v = visit;
+    if (!form) { $('waitText').textContent = `Открываю комнату ${code}…`; show('wait'); }
     await Net.seat(code, token).then(seat => { remember({ code, token, seat }); if (visit === v) return openRoom(code, form); }, e => {
       if (visit !== v) return;
       if (form) return complain(form, e);
-      goHome(e.code === 'network' ? 'Нет связи. Обновите страницу, и комната откроется.' : X.ERRORS[e.code] || '');
+      goHome(e.code === 'network' ? 'Нет связи. Обновите страницу, и комната откроется.' : X.ERRORS[e.code] || '', 10e3);
       if (e.code === 'network') setHash(code + '-' + token);
     });
   }
