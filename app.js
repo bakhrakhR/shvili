@@ -1148,6 +1148,7 @@
     $('stage').classList.toggle('moved', !cam.auto);
     $('world').style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.k})`;
   };
+  const SHIFTS = [0, .25, -.25, .5, -.5, .75, -.75, 1, -1].flatMap((x, _, all) => all.map(y => [x, y])).sort((a, b) => a[0] ** 2 + a[1] ** 2 - b[0] ** 2 - b[1] ** 2); // куда сдвигать карту: сначала поближе к середине
   function fit(smooth = false) {
     if (atTable) { cam.x = cam.y = 0; cam.k = 1; return place(smooth); } // раскладка стола уже в пикселях экрана
     const box = $('stage').getBoundingClientRect(), b = S().players[view].board;
@@ -1156,14 +1157,25 @@
     const cells = Object.keys(b);
     if (own && draft.step === 'place') cells.push(...E.frontier(b)); else if (own && draft.at) cells.push(draft.at);
     const [x0, y0, x1, y1] = bounds(cells);
-    const aim = low => {
-      cam.k = Math.min(box.width / (x1 - x0), (box.height - low - head) / (y1 - y0), 1.5);
-      cam.x = box.width / 2 - cam.k * (x0 + x1) / 2;
-      cam.y = head + (box.height - low - head) / 2 - cam.k * (y0 + y1) / 2;
-    };
-    aim(low);
-    const b0 = $('replayBtn'), right = 8 + b0.offsetWidth, top = box.height - 8 - b0.offsetHeight; // кнопка «Ходы» в углу не должна закрывать тайл
-    if (!b0.hidden && cells.some(k => { const [x, y] = Art.centre(...E.parse(k)); return cam.x + (x - 40) * cam.k < right && cam.y + (y + 44) * cam.k > top; })) aim(b0.offsetHeight + 12);
+    // Подпись и кнопки по углам не должны лежать на тайлах. Сначала сдвигаем карту в пределах свободного места,
+    // и только если этого мало, понемногу уменьшаем.
+    const tall = box.height - low - head, spots = cells.map(k => Art.centre(...E.parse(k)));
+    const blocks = [...$('stage').querySelectorAll('#boardNote, #replayBtn, .zoom'), $('sideBtn')].map(e => e.getBoundingClientRect()).filter(r => r.width && r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top)
+      .map(r => [r.left - box.left - 4, r.top - box.top - 4, r.right - box.left + 4, r.bottom - box.top + 4]);
+    const clear = (x, y, k) => !spots.some(([cx, cy]) => blocks.some(([l, t, r, b]) => { // ближайшая к центру тайла точка прямоугольника внутри шестиугольника
+      const X = x + cx * k, Y = y + cy * k, dx = Math.max(l - X, 0, X - r) / k, dy = Math.max(t - Y, 0, Y - b) / k;
+      return dx < 42 && dy < 48 - dx * 24 / 42;
+    }));
+    const most = Math.min(box.width / (x1 - x0), tall / (y1 - y0), 1.5);
+    let best = null;
+    for (let k = most; !best && k > most * .72; k *= .96) {
+      const sx = box.width - k * (x1 - x0), sy = tall - k * (y1 - y0);
+      for (const [fx, fy] of SHIFTS) {
+        const x = sx * (.5 + fx / 2) - k * x0, y = head + sy * (.5 + fy / 2) - k * y0;
+        if (clear(x, y, k)) { best = [x, y, k]; break; }
+      }
+    }
+    [cam.x, cam.y, cam.k] = best || [(box.width - most * (x0 + x1)) / 2, head + (tall - most * (y0 + y1)) / 2, most];
     place(smooth && !fx.deal);
   }
   function zoom(f, px, py) {
@@ -1308,6 +1320,7 @@
     const theirs = hold || (acting() ? null : theirPick()), taken = hold ? ' theirs taken' : ' theirs'; // чужая пара: выбирает или уже взял
     $('market').className = (active ? 'active' : '') + (token ? ' aiming' : '') + (keys ? ' keys' : '') + (from.tiles.length > 4 ? ' many' : '');
     $('market').style.setProperty('--n', token ? 4 : from.tiles.length);
+    const aimed = !!$('market').querySelector('.aim'); // цель уже на экране: перерисовка ряда не должна её мигать
     const hand = $('market').querySelector('.pair:has(.big)'), wasAt = hand && active ? hand.getBoundingClientRect().left : null;
     const pair = (i, j) => { // тайл i и фишка j: они из разных пар, только если взяты порознь
       const id = from.tiles[i], a = from.tokens[j], t = id === null ? null : E.tile(id);
@@ -1323,6 +1336,7 @@
         (a === null || (onT && chipLaid) ? '' : `<button type="button" style="--c:${Art.color(a)}" class="f ${onT ? 'on' : ''}${hisT ? taken : ''}${grow(onT && chosen)}${lit} ${fx.tokens && fx.tokens[j] ? 'fresh' : ''}" data-token="${j}" ${canPick ? '' : 'disabled'} aria-label="Фишка: ${X.ANIMALS[a].one}">${Art.animal(a)}</button>`) + '</div>';
     };
     paint($('market'), (token ? pair(draft.tile, draft.token) + aim(from.tokens[draft.token]) : from.tiles.map((_, i) => pair(i, i)).join('')) + (keys ? `<div class="peek"><span>Первый ряд</span>${s.row.tiles.map((id, i) => `<i>${Art.tile(id)}${Art.animal(s.row.tokens[i])}</i>`).join('')}</div>` : ''));
+    if (token && !aimed) $('market').querySelector('.aim').classList.add('in');
     const now = $('market').querySelector('.pair:has(.big)'), dx = wasAt === null || !now ? 0 : wasAt - now.getBoundingClientRect().left;
     if (Math.abs(dx) > 2) { now.style.setProperty('--dx', dx + 'px'); now.classList.add('slide'); } // пара переезжает к своей цели и обратно
   }
@@ -1701,7 +1715,7 @@
       return [host ? `Закрыть комнату ${closing}?` : `Убрать комнату ${closing}?`,
         `<p>${host ? 'Комната и партия удалятся у всех игроков. Вернуть их нельзя.' : 'Она пропадёт только из вашего списка, остальные продолжат играть. Вернуться на своё место вы не сможете.'}</p>
         <p class="error" role="alert"></p>
-        <div class="btns">${btn('closeNo', 'Оставить')}${btn('closeGo', host ? 'Закрыть комнату' : 'Убрать из списка', 'main')}</div>`];
+        <div class="btns">${btn('closeNo', 'Оставить', 'main')}${btn('closeGo', Art.bin + (host ? 'Закрыть комнату' : 'Убрать из списка'), 'danger')}</div>`];
     },
     again: () => ['Ещё партия', modeForm('am') + `<div class="startbar">${btn('againGo', 'Начать', 'main')}</div>`],
   };
