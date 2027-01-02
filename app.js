@@ -216,12 +216,14 @@
     shout();
     if (Bell.state() === 'on' && navigator.vibrate) navigator.vibrate(180);
   }
-  function shout() {
+  function shout(text = 'Ваш ход', boon = false) { // крупная надпись на поле: пора ходить или область доросла до вехи
     const el = $('call');
     touched = Date.now();
     el.classList.remove('on'); $('turn').classList.remove('nudge');
+    el.textContent = text;
+    el.classList.toggle('boon', boon);
     void el.offsetWidth; // перезапустить анимацию
-    el.classList.add('on'); $('turn').classList.add('nudge');
+    el.classList.add('on'); if (!boon) $('turn').classList.add('nudge');
     clearTimeout(shout.timer);
     shout.timer = setTimeout(quiet, 2000);
   }
@@ -301,11 +303,12 @@
   }
 
   async function pull() {
-    const r = room, data = await Net.get(r.code, r.events.length, document.hidden ? null : r.token); // спрятанная вкладка: игрока за столом нет
+    const r = room, data = await Net.get(r.code, r.events.length, document.hidden ? null : r.token, lastId(r)); // спрятанная вкладка: игрока за столом нет
     if (room !== r) return;
     if (!data) throw Object.assign(new Error('room'), { code: 'room' });
     r.names = data.players; r.started = data.started; r.skew = data.now - Date.now();
-    r.offline = false; r.seen = data.seen; r.push = data.push; r.says = data.says; r.picks = data.picks;
+    r.offline = false; r.seen = data.seen; r.push = data.push; r.picks = data.picks;
+    if (data.chat) takeChat(r, data.chat);
     addEvents(data.events, r);
     note(r);
   }
@@ -356,7 +359,8 @@
 
   /* ---------- За столом: чужой выбор и готовые фразы ---------- */
 
-  const social = () => !!room && !room.local && room.seat >= 0 && !!room.says; // в базе прежний supabase.sql: играем без этого
+  const seated = () => !!room && !room.local && room.seat >= 0;
+  const talks = () => seated() && !!room.chat; // в базе прежний supabase.sql: играем без чата
 
   // Пара, которую сейчас держит ходящий соперник. Устаревшую сервер не отдаёт, номер журнала сверяем и здесь.
   function theirPick() {
@@ -367,7 +371,7 @@
   // Моя пара для остальных. Листают пары быстро, поэтому шлём по одному запросу и только последнее.
   let told = '', telling = false;
   async function tellPick() {
-    if (!social() || !myTurn() || busy) { told = ''; return; }
+    if (!seated() || !room.picks || !myTurn() || busy) { told = ''; return; }
     const held = !draft.spare && (draft.tile !== null || draft.token !== null), r = room, idx = r.events.length;
     const key = held ? [idx, draft.tile, draft.token].join() : '';
     if (telling || key === told) return;
@@ -398,17 +402,15 @@
     const low = Math.max(0, ...[...$('says').children].map(x => x.offsetTop + x.offsetHeight + 8));
     $('toast').style.top = low > 108 ? low + 'px' : '';
   }
-  // Фраза висит под именем того, кто её сказал. Слой поверх окон: слова слышно и за открытыми итогами.
+  // Сообщение висит под именем того, кто его написал. Слой поверх окон: слова слышно и за открытыми итогами.
   const hush = () => { $('says').replaceChildren(); if ($('says').matches(':popover-open')) $('says').hidePopover(); };
   const SAY_MS = 10e3; // столько же задано в style.css
-  // Прочитали и играем дальше: первое же нажатие убирает фразу, если она висит больше трёх секунд.
-  window.addEventListener('pointerdown', () => { for (const x of [...$('says').children]) if (Date.now() - x.dataset.at > 3000) x.remove(); }, { capture: true, passive: true });
-  function speak(seat, n) {
-    const layer = $('says'), chip = $('chips').querySelector(`[data-seat="${seat}"]`);
-    const to = Math.floor(n / 100) - 1, line = X.SAYS[n % 100]; // номер строки + 100 × (место + 1), если сказано одному
-    if (!line || !chip) return;
-    const whom = to >= 0 && S().n > 2 && S().players[to] ? name(to) : '', call = t => whom ? `${whom}, ${t[0].toLowerCase()}${t.slice(1)}` : t;
-    const words = line[2] ? whom && whom + ' ' : call(line[0]), smile = line[2] ? `<b>${line[0]}</b>` : '', bar = $('chips').getBoundingClientRect(), at = chip.getBoundingClientRect();
+  // Прочитали и играем дальше: первое же нажатие убирает сообщение, если оно висит больше трёх секунд.
+  window.addEventListener('pointerdown', () => { for (const x of [...$('says').children]) if (Date.now() - x.dataset.at > 3000) { if (x.dataset.id) readOne(+x.dataset.id); x.remove(); } }, { capture: true, passive: true });
+  function speak(seat, text, id) {
+    const layer = $('says'), chip = $('chips').querySelector(`[data-seat="${seat}"]`), whole = text.length <= 120;
+    if (!chip) return;
+    const bar = $('chips').getBoundingClientRect(), at = chip.getBoundingClientRect();
     const left0 = bar.left + $('chips').querySelector('.tbl').offsetWidth, inView = at.left >= left0 - 8 && at.right <= bar.right + 8;
     for (const x of layer.querySelectorAll(`[data-from="${seat}"]`)) x.remove();
     const over = $('sheet').open; // открыто окно: строка игроков под ним, показываем над окном и с именем
@@ -416,66 +418,149 @@
     else if (over) { layer.hidePopover(); layer.showPopover(); } // окно могло открыться позже слоя
     const el = document.createElement('p');
     el.dataset.from = seat;
-    el.className = over ? 'over' : '';
-    el.innerHTML = (inView && !over ? '' : esc(name(seat)) + ': ') + esc(words) + smile; // имени на экране нет, называем его сами
+    el.className = (over ? 'over' : '') + (SMILE.test(text) ? ' smile' : '');
+    el.innerHTML = (inView && !over ? '' : esc(name(seat)) + ': ') + `<bdi>${esc(whole ? text : text.slice(0, 110).trimEnd() + '…')}</bdi>`; // имени на экране нет, называем его сами
     layer.append(el);
     const w = el.offsetWidth, h = el.offsetHeight + 8, mid = over ? innerWidth / 2 : Math.min(bar.right - 24, Math.max(left0 + 16, at.left + at.width / 2));
     const left = Math.max(8, Math.min(innerWidth - w - 8, mid - w / 2));
-    const near = [...layer.children].filter(x => x !== el && x.offsetLeft < left + w + 6 && x.offsetLeft + x.offsetWidth > left - 6).map(x => x.offsetTop);
-    let top = over ? 8 : bar.bottom + 9 + ($('quick').hidden ? 0 : $('quick').offsetHeight + 10);
-    while (near.some(y => Math.abs(y - top) < h - 2)) top += h; // offsetTop округлён, отсюда запас в 2 px
+    const near = [...layer.children].filter(x => x !== el && x.offsetLeft < left + w + 6 && x.offsetLeft + x.offsetWidth > left - 6).map(x => [x.offsetTop, x.offsetTop + x.offsetHeight + 8]);
+    let top = over ? 8 : bar.bottom + 9 + ($('quick').hidden ? 0 : $('quick').offsetHeight + 10), hit;
+    while ((hit = near.find(([a, b]) => top < b - 2 && top + h > a + 2))) top = hit[1]; // под тем, что уже висит: сообщения бывают в две строки
     el.style.left = left + 'px'; el.style.top = top + 'px'; el.style.setProperty('--tail', mid - left + 'px');
     el.dataset.at = Date.now();
+    if (id && whole) el.dataset.id = id;
     underSays();
-    if (seat !== room.seat) aloud(`${name(seat)}: ${words}${line[2] || ''}`);
+    if (seat !== room.seat) aloud(`${name(seat)}: ${text}`);
     setTimeout(() => { el.remove(); if (!layer.children.length && layer.matches(':popover-open')) layer.hidePopover(); }, SAY_MS);
   }
-  function hear() { // новые фразы соперников; при входе в игру показываем только самые свежие
+
+  /* ---------- Чат ---------- */
+
+  // Переписка не хранится: в базе сообщение живёт сутки, на устройстве остаётся только номер последнего прочитанного.
+  const SMILE = /^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|[\u200d\ufe0f\s]){1,12}$/u; // одни смайлики: показываем крупно
+  const lastId = r => r.chat ? Math.max(0, ...r.chat.map(m => m.id)) : 0;
+  const chatOpen = () => $('chat').matches(':popover-open');
+  const readTo = () => (store.get('rooms', {})[room.code] || {}).chat || 0;
+  const unread = () => talks() ? room.chat.filter(m => m.id > readTo() && m.seat !== room.seat).length : 0;
+  function markRead(id = lastId(room)) {
+    const all = store.get('rooms', {});
+    if (!all[room.code] || (all[room.code].chat || 0) >= id) return;
+    all[room.code].chat = id;
+    store.set('rooms', all);
+  }
+  // Сообщение было на экране целиком, и человек в это время играл: значит, прочитал. Раньше непрочитанных нет, отметку сдвигаем.
+  function readOne(id) {
+    if (!talks() || room.chat.some(m => m.id > readTo() && m.id < id && m.seat !== room.seat)) return;
+    markRead(id); renderTalk();
+  }
+  function takeChat(r, list) {
+    r.chat ||= [];
+    for (const m of list) {
+      if (r.chat.some(x => x.id === m.id)) continue;
+      const own = m.seat === r.seat && r.chat.find(x => !x.id && x.text === m.text); // своё, показанное до ответа сервера
+      if (own) { Object.assign(own, m); delete own.failed; } else r.chat.push(m);
+    }
+    r.chat.sort((a, b) => (a.id || 1e15) - (b.id || 1e15));
+    r.chat = r.chat.slice(-60);
+  }
+  function hear() { // новое от соперников; при входе в игру показываем только самое свежее
     const r = room;
-    if (!r || !r.says || document.hidden || !S()) return;
-    const first = !r.heard;
-    r.heard ||= new Set();
-    for (const x of r.says) {
-      const key = x.seat + '|' + x.at;
-      if (r.heard.has(key)) continue;
-      r.heard.add(key);
-      if (x.seat === r.seat || store.get('says', true) === false || (first && now() - x.at > 20e3)) continue;
-      speak(x.seat, x.say);
-      if (x.say % 100 === X.HURRY && myTurn()) { shout(); if (Bell.state() === 'on' && navigator.vibrate) navigator.vibrate(180); }
+    if (!r || !talks() || document.hidden || !S()) return;
+    const first = r.heard === undefined, from = r.heard || 0, open = chatOpen();
+    r.heard = lastId(r);
+    for (const m of r.chat) {
+      if (m.id <= from || m.seat === r.seat || !S().players[m.seat]) continue;
+      if (first && (m.id <= readTo() || now() - m.at > 20e3)) continue;
+      if (open) aloud(`${name(m.seat)}: ${m.text}`);
+      else if (store.get('says', true) !== false) speak(m.seat, m.text, m.id);
+      if (X.HURRY.test(m.text) && myTurn()) { shout(); if (Bell.state() === 'on' && navigator.vibrate) navigator.vibrate(180); }
     }
+    if (open) renderChat();
+    renderTalk();
   }
-  // Своя фраза видна сразу. База принимает одну в три секунды, поэтому частые нажатия не отвергаем:
-  // уходит последняя, как только можно.
-  let saidAt = -1e9, saying = null, sayNext = null;
-  function say(n) {
-    const to = sayTo, chip = keyboard && $('chips').querySelector(`[data-seat="${view}"]`);
-    $('sheet').close(); hideQuick();
-    if (chip) chip.focus();
-    if (!social()) return;
-    sayNext = n + (to >= 0 ? 100 * (to + 1) : 0);
-    speak(room.seat, sayNext);
-    if (saying !== room) pump(saying = room);
+  function renderTalk() { // кнопка чата у надписи, чей ход
+    const n = unread();
+    $('sayBtn').hidden = !talks();
+    const mark = $('sayBtn').querySelector('.new'); // меняем только значок: перерисуй кнопку под пальцем, и нажатие пропадёт
+    mark.hidden = !n;
+    mark.lastChild.textContent = n > 9 ? '9+' : n;
   }
-  async function pump(r) {
-    while (sayNext !== null) {
-      await new Promise(done => setTimeout(done, saidAt + 3200 - performance.now()));
-      if (room !== r) break;
-      const n = sayNext;
-      sayNext = null;
-      await tell(r, n);
-      saidAt = performance.now(); // считаем от ответа: запрос мог идти долго
-    }
-    if (saying === r) saying = null;
+  const clock = t => new Date(t - room.skew).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' });
+  function renderChat(down) {
+    const list = $('chatList'), low = down || list.scrollHeight - list.scrollTop - list.clientHeight < 60, s = S();
+    const row = (m, i, all) => {
+      const own = m.seat === room.seat, head = !own && (!i || all[i - 1].seat !== m.seat);
+      return `<div class="msg ${own ? 'own' : ''} ${SMILE.test(m.text) ? 'smile' : ''} ${head ? 'head' : ''}">${head ? `<b>${esc(name(m.seat))}</b>` : ''}<p><bdi>${esc(m.text)}</bdi><time>${m.id ? clock(m.at) : m.failed ? '' : '…'}</time></p>${m.failed ? `<button type="button" class="link" data-again="${all.indexOf(m)}">${m.failed} Отправить ещё раз</button>` : ''}</div>`;
+    };
+    paint(list, `<p class="about">Сообщения видят только те, кто за столом. Через сутки они исчезают.</p>` + room.chat.map(row).join(''));
+    paint($('chatQuick'), X.SAYS.map((_, i) => i).filter(fits).map(sayBtn).join(''));
+    $('chatAway').textContent = !s.over && !myTurn() && here(s.turn) === false ? `${name(s.turn)} не в сети. «Давай ходи» придёт уведомлением, если у игрока включён колокольчик.` : '';
+    const bar = $('chatTurn'); // чат на телефоне закрывает ряд и надпись, чей ход
+    bar.hidden = !s.over && !myTurn();
+    bar.className = s.over ? 'main' : '';
+    bar.dataset.act = s.over ? 'results' : 'field';
+    bar.textContent = s.over ? 'Партия завершена: посмотреть итоги' : 'Ваш ход: вернуться к полю';
+    if (low) list.scrollTop = list.scrollHeight;
+    if (chatOpen() && !document.hidden) markRead();
   }
-  async function tell(r, n) {
-    const s = S(), seat = s.turn, who = name(seat), idx = r.events.length - 1, hurry = n % 100 === X.HURRY;
-    if (hurry && (s.over || seat === r.seat)) return; // пока ждали своей очереди, он уже сходил
+  function openChat(to = '') {
+    if (!talks()) return;
+    hideQuick(); hush();
+    if ($('sheet').open) $('sheet').close();
+    if (!chatOpen()) $('chat').showPopover();
+    renderChat(true); renderTalk();
+    const box = $('chatText');
+    if (to && !box.value) box.value = to;
+    if (to || matchMedia('(hover: hover)').matches) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); } // на телефоне клавиатура сама не выскакивает
+    lift();
+  }
+  function closeChat() {
+    if (!chatOpen()) return;
+    const inside = $('chat').contains(document.activeElement);
+    $('chat').hidePopover();
+    if (inside && !$('sayBtn').hidden) $('sayBtn').focus({ preventScroll: true });
+  }
+  // Клавиатура телефона закрывает низ экрана: поднимаем чат над ней.
+  function lift() {
+    const v = window.visualViewport;
+    if (!v || !chatOpen()) return;
+    $('chat').style.setProperty('--kb', Math.max(0, Math.round(innerHeight - v.height - v.offsetTop)) + 'px');
+    $('chat').style.setProperty('--room', Math.round(v.height) + 'px');
+    $('chatList').scrollTop = $('chatList').scrollHeight;
+  }
+  if (window.visualViewport) for (const e of ['resize', 'scroll']) window.visualViewport.addEventListener(e, lift);
+  $('sayBtn').innerHTML = `${Art.say}<span class="w">Чат</span><i class="new" hidden><span class="vh">, новых сообщений: </span><b></b></i>`;
+  $('chatClose').innerHTML = Art.close;
+  $('chatForm').querySelector('button').innerHTML = Art.send;
+  $('chat').querySelector('[data-says]').checked = store.get('says', true) !== false;
+  $('chatClose').onclick = closeChat;
+  $('chatForm').onsubmit = e => { e.preventDefault(); if (send1($('chatText').value)) $('chatText').value = ''; $('chatText').focus(); };
+  $('chatList').onclick = e => { const b = e.target.closest('[data-again]'); if (b) { const m = room.chat[+b.dataset.again]; delete m.failed; queue(room, m); renderChat(true); } };
+
+  // Своё сообщение видно сразу, на сервер они уходят по одному и по порядку.
+  function send1(text) {
+    text = String(text).replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, 300).trim();
+    if (!text || !talks()) return false;
+    const m = { id: 0, seat: room.seat, text, at: now(), key: crypto.randomUUID() };
+    room.chat.push(m);
+    if (chatOpen()) renderChat(true); else speak(room.seat, text);
+    queue(room, m);
+    return true;
+  }
+  const queue = (r, m) => { r.post = (r.post || Promise.resolve()).then(() => post(r, m)); };
+  async function post(r, m) {
+    if (room !== r || m.id) return;
+    const s = S(), seat = s.turn, who = name(seat), idx = r.events.length - 1, hurry = X.HURRY.test(m.text) && !s.over && seat !== r.seat;
     try {
-      await Net.say(r.code, r.token, n).catch(e => { if (e.code === 'action' && n > 99) return Net.say(r.code, r.token, n % 100); throw e; }); // прежняя база обращений не знает
+      const a = await Net.chat(r.code, r.token, m.text, m.key);
+      if (!m.id) { if (r.chat.some(x => x.id === a.id)) r.chat.splice(r.chat.indexOf(m), 1); else Object.assign(m, a); }
+      if (room === r && chatOpen()) renderChat();
     } catch (e) {
-      if (room !== r) return;
-      for (const x of $('says').querySelectorAll(`[data-from="${r.seat}"]`)) x.remove(); // показали заранее, а она не ушла
-      return toast(e.code === 'network' ? 'Нет связи, фраза не ушла.' : 'Фраза не ушла. Попробуйте ещё раз.', 10e3);
+      if (m.id || room !== r) return;
+      m.failed = e.code === 'network' ? 'Нет связи.' : e.code === 'soon' ? 'Слишком часто.' : 'Не отправлено.';
+      if (chatOpen()) return renderChat(true);
+      for (const x of $('says').querySelectorAll(`[data-from="${r.seat}"]`)) x.remove(); // показали заранее, а оно не ушло
+      return toast(`${m.failed} Сообщение осталось в чате, отправьте его ещё раз.`, 10e3);
     }
     if (!hurry) return;
     Net.nudge(r.code, r.token, seat, idx).catch(() => ({})).then(a => {
@@ -484,6 +569,13 @@
       else if (a.skip === 'soon') toast('Уведомление уже отправляли. Следующее можно через пару минут.');
       else if (a.of === 0) toast(`${who} не в игре, и уведомления не включены. Напишите в мессенджере.`, 8e3);
     });
+  }
+  // Готовая фраза. Из строки под чужим именем уходит с обращением.
+  function say(i) {
+    const text = X.SAYS[i][0], to = sayTo, chip = keyboard && !chatOpen() && $('chips').querySelector(`[data-seat="${view}"]`);
+    hideQuick();
+    if (chip) chip.focus();
+    send1(to < 0 ? text : SMILE.test(text) ? `${name(to)} ${text}` : `${name(to)}, ${text[0].toLowerCase()}${text.slice(1)}`);
   }
 
   /* ---------- Вход и комнаты ---------- */
@@ -506,7 +598,7 @@
   };
   const setHash = h => history.replaceState(null, '', location.href.split('#')[0] + (h ? '#' + h : ''));
 
-  function reset() { visit++; busy = false; seenMoves = shownOver = -1; revealed = false; before = null; view = lookedAt = 0; atTable = toTable = false; cam.auto = true; draft = {}; past = hold = null; told = ''; hush(); hideQuick(); sayNext = null; }
+  function reset() { visit++; busy = false; seenMoves = shownOver = -1; revealed = false; before = null; view = lookedAt = 0; atTable = toTable = false; cam.auto = true; draft = {}; past = hold = null; told = ''; hush(); hideQuick(); closeChat(); $('chatText').value = ''; }
   function enter(data) {
     if (room && room.code !== data.code) leave(room);
     room = { local: false, code: data.code, token: data.token || null, seat: data.seat ?? -1, names: [], events: [], laid: [], state: null, started: false, skew: 0 };
@@ -549,7 +641,7 @@
     clearTimeout(timer);
     leave(room);
     if (room && !room.local && !room.closed && room.events) tables[room.code] = { events: room.events, state: room.state, names: room.names }; // чтобы список сразу знал, чей там ход
-    hush(); hideQuick();
+    hush(); hideQuick(); closeChat();
     room = null; busy = false; visit++;
     setHash('');
     if ($('sheet').open) $('sheet').close();
@@ -577,21 +669,29 @@
   let solo = [], roomsTimer = 0;
   const STATE = { lobby: 'ждём игроков', game: 'партия идёт', over: 'партия завершена' };
   const turnOf = s => s.phase ? 'подготовка' : `${Math.min(s.turns, s.players[s.turn].turns + 1)} из ${s.turns}`;
-  const badge = '<i class="call">Ваш ход</i> ';
+  const AGO = [[60, 'мин'], [24, 'ч'], [1e9, 'дн.']];
+  function since(ms) { // сколько назад, одной короткой подписью
+    let n = Math.floor(ms / 60e3);
+    if (n < 1) return 'только что';
+    for (const [size, word] of AGO) { if (n < size) return `${n} ${word} назад`; n = Math.floor(n / size); }
+  }
+  // Строка партии: кто за столом, чей ход крупной меткой и когда ходили в последний раз.
+  const rowHtml = (open, close, title, mark, line, cls) => `<li class="${cls}"><button type="button" class="open" ${open}><b>${title}</b>${mark && `<span class="whose">${mark}</span>`}<span>${line.filter(Boolean).join(' · ')}</span></button>${close}</li>`;
   function roomRow([c, r]) {
     const t = tables[c], s = t && t.state, names = t ? t.names : r.names || [];
     const kind = s ? s.over ? 'over' : 'game' : t ? 'lobby' : r.state || '', mine = kind === 'game' && !!s && s.turn === r.seat;
     const others = names.filter((_, i) => i !== r.seat), who = listed(others, 'и') || 'Новая комната';
-    const about = !s || s.over ? esc(STATE[kind] || '') : mine ? badge + turnOf(s) : `ходит ${esc(names[s.turn] || '')}, ${turnOf(s)}`;
+    const last = t && t.events.length ? since(Date.now() + (t.skew || 0) - t.events.at(-1).at) : '';
+    const mark = kind !== 'game' || !s ? '' : (mine ? '<i class="call">Ваш ход</i>' : `<i class="wait">Ходит ${esc(names[s.turn] || '')}</i>`) + turnOf(s);
     return { over: kind === 'over', order: mine ? 0 : kind === 'game' ? 1 : 2, mine,
-      html: `<li><button type="button" class="open" data-room="${esc(c)}"><b>${esc(who)}</b><span>${[about, 'комната ' + esc(c)].filter(Boolean).join(' · ')}</span></button>` +
-        `<button type="button" class="link" data-close="${esc(c)}">${r.seat === 0 ? 'Закрыть' : 'Убрать'}</button></li>` };
+      html: rowHtml(`data-room="${esc(c)}"`, `<button type="button" class="link" data-close="${esc(c)}">${r.seat === 0 ? 'Закрыть' : 'Убрать'}</button>`, esc(who), mark,
+        [s && !s.over ? last && `последний ход ${last}` : s ? last && `доиграли ${last}` : esc(STATE[kind] || ''), 'комната ' + esc(c)], mine ? 'mine' : '') };
   }
   function soloRow() {
     let s = null;
     try { s = E.replay(solo); } catch { /* сохранение не читается: скажем об этом при открытии */ }
-    const over = !!s && s.over;
-    return { over, order: 1, html: `<li><button type="button" class="open" id="soloGo"><b>Соло</b><span>${over ? points(E.score(s).rows[0].total) : s ? (s.phase ? '' : 'ход ') + turnOf(s) : 'сохранённая партия'}</span></button></li>` };
+    const over = !!s && s.over, last = since(Date.now() - solo.at(-1).at);
+    return { over, order: 1, html: rowHtml('id="soloGo"', '', 'Соло', '', !s ? ['сохранённая партия'] : over ? [points(E.score(s).rows[0].total), `доиграли ${last}`] : [`последний ход ${last}`, (s.phase ? '' : 'ход ') + turnOf(s)], '') };
   }
   function renderRooms() {
     const rooms = Net.ready ? Object.entries(store.get('rooms', {})).sort((a, b) => b[1].ts - a[1].ts).map(roomRow) : [];
@@ -615,7 +715,7 @@
       try {
         const d = await Net.get(c, t.events.length);
         if (!d) { forget(c); delete tables[c]; return; }
-        t.names = d.players;
+        t.names = d.players; t.skew = d.now - Date.now();
         for (const e of d.events) if (e.idx === t.events.length) { t.events.push(e); t.state = E.reduce(t.state, e); }
         tables[c] = t;
       } catch { /* нет связи: остаётся то, что знаем */ }
@@ -1228,7 +1328,6 @@
   $('replayAt').addEventListener('input', e => rewind(+e.target.value));
   $('replayBtn').innerHTML = Art.past + 'Ходы';
   for (const [act, icon] of [['pastBack', 'back'], ['pastNext', 'ahead'], ['pastEnd', 'cross']]) $('replay').querySelector(`[data-act=${act}]`).innerHTML = Art[icon];
-  $('sayBtn').innerHTML = Art.say + '<span>Фразы</span>';
 
   // Нажали на имя: открывается парк, а под именем строка со смайликами и фразами. Второе нажатие её убирает.
   let sayTo = -1; // кому говорим: место игрока или -1, если всем
@@ -1237,10 +1336,11 @@
   function nick(seat) {
     const q = $('quick'), again = !q.hidden && q.dataset.seat === String(seat), s = S();
     hideQuick();
-    if (!again && social()) {
+    if (!again && talks()) {
       sayTo = seat === room.seat || s.n < 3 ? -1 : seat; // вдвоём и так понятно, кому
-      const list = [...(seat === s.turn && fits(X.HURRY) ? [X.HURRY] : []), ...X.SAY_QUICK];
-      q.innerHTML = `<div>${list.map(sayBtn).join('')}</div><button type="button" data-sheet="say" aria-label="Все фразы">${Art.say}</button>`;
+      const list = X.SAYS.map((_, i) => i).filter(i => fits(i) && (X.SAYS[i][1] !== 'wait' || seat === s.turn || seat === room.seat));
+      if (seat === s.turn) list.sort((a, b) => (X.SAYS[b][1] === 'wait') - (X.SAYS[a][1] === 'wait')); // ждём его хода: «Давай ходи» первым
+      q.innerHTML = `<div>${list.map(sayBtn).join('')}</div><button type="button" data-chat="${sayTo}" aria-label="Написать в чат">${Art.say}</button>`;
       q.dataset.seat = seat;
       q.setAttribute('aria-label', sayTo < 0 ? 'Сказать за столом' : `Сказать: ${name(seat)}`);
       q.hidden = false;
@@ -1367,16 +1467,20 @@
   /* ---------- Строка действий ---------- */
 
   const btn = (act, text, cls = '', off = false, label = '') => `<button type="button" ${label ? `aria-label="${label}"` : ''} class="${cls}" data-act="${act}" ${off ? 'disabled' : ''}>${text}</button>`;
+  // Две подписи одной кнопки: полная и короткая, для телефона.
+  // Короткая подпись для телефона; более полная слышна в ней же, глазами её не видно.
+  const duo = (act, icon, long, short) => btn(act, `${icon}<span class="l">${long}</span><span class="s">${short}</span>`, 'duo');
+  const heard = t => `<span class="vh">${t}</span>`;
   const signed = n => (n > 0 ? '+' : n < 0 ? '−' : '') + points(Math.abs(n));
 
-  const spareBtn = () => btn('spare', `Из запаса: ${S().players[room.seat].spare.length}`);
-  function stepBar() { // этапы хода; «Веха» появляется, только когда она возможна
+  const spareBtn = () => { const n = S().players[room.seat].spare.length; return duo('spare', '', `Из запаса: ${n}`, `Запас: ${n}`); };
+  function stepBar() { // этапы хода; «Бонус» появляется, только когда он возможен
     const st = draft.step, keys = keysPhase() && !draft.spare;
-    const veha = !keys && (st === 'mark' || (st === 'token' && !draft.first && lands().length > 0));
-    const names = keys ? ['Тайл со звездой', 'Место'] : ['Пара', ...(draft.first ? ['Животное', 'Тайл', veha && 'Веха'] : ['Тайл', veha && 'Веха', 'Животное'])].filter(Boolean);
-    const now = keys ? +(st === 'place') : names.indexOf({ place: 'Тайл', token: 'Животное', mark: 'Веха' }[st] || 'Пара');
+    const veha = !keys && (st === 'mark' || ((st === 'place' || (st === 'token' && !draft.first)) && lands().length > 0));
+    const names = keys ? ['Тайл со звездой', 'Место'] : ['Пара', ...(draft.first ? ['Животное', 'Тайл', veha && 'Бонус'] : ['Тайл', veha && 'Бонус', 'Животное'])].filter(Boolean);
+    const now = keys ? +(st === 'place') : names.indexOf({ place: 'Тайл', token: 'Животное', mark: 'Бонус' }[st] || 'Пара');
     return `<ol class="steps" style="--n:${names.length}">${names.map((t, i) =>
-      `<li class="${i < now ? 'done' : i === now ? 'now' : ''}" ${i === now ? 'aria-current="step"' : ''}>${i + 1}. ${t}</li>`).join('')}</ol>`;
+      `<li class="${i < now ? 'done' : i === now ? 'now' : ''}${t === 'Бонус' ? ' boon' : ''}" ${i === now ? 'aria-current="step"' : ''}>${i + 1}. ${t}</li>`).join('')}</ol>`;
   }
 
   function renderAction() {
@@ -1387,9 +1491,9 @@
     } else if (!acting()) {
       text = room.seat < 0 ? 'Вы зритель' : room.offline ? 'Нет связи, пробую снова' : here(s.turn) === false ? `${esc(name(s.turn))} сейчас не в сети` : theirPick() ? (s.phase ? 'Подсвечен тайл, который выбирают сейчас' : 'Подсвечена пара, которую выбирают сейчас') : view !== room.seat || atTable ? missed().some(m => atTable || m.seat === view) ? 'Обведено то, что сыграли после вашего хода' : 'Пока можно рассмотреть чужие парки' : 'Пока можно рассмотреть чужие парки';
       if (spareOpen()) b = spareBtn();
-      if (room.seat >= 0 && !s.players[room.seat].out && Bell.state() !== 'on') b += btn('bell', Art.bellOff + 'Позвать, когда мой ход');
+      if (room.seat >= 0 && !s.players[room.seat].out && Bell.state() !== 'on') b += duo('bell', Art.bellOff, 'Позвать, когда мой ход', `Позвать${heard(', когда мой ход')}`);
       if (E.canDrop(s, room.seat, now())) {
-        text = `${esc(name(s.turn))} не ходит больше трёх минут`; b += btn('drop', 'Играть дальше без этого игрока');
+        text = `${esc(name(s.turn))} не ходит больше трёх минут`; b += duo('drop', '', 'Играть дальше без игрока', `Играть дальше${heard(' без игрока')}`);
       }
       if (room.seat >= 0 && s.players[room.seat].out) text = 'Остальные продолжили партию без вас';
       if (room.seat < 0 && !Mine.on) b += '<button type="button" data-sheet="me">Это моя партия</button>'; // начал на другом устройстве, а сюда пришёл по общей ссылке
@@ -1404,23 +1508,23 @@
       text = draft.free ? 'Выберите тайл и животное из любых пар' : 'Возьмите из ряда тайл с животным' + (atTable && s.n > 2 && missed().length ? '. Обведены новые ходы соперников' : '');
       if (draft.free) b = btn('reset', 'Отмена');
       else {
-        if (tri) b += btn('cull', `Заменить трёх ${X.ANIMALS[s.row.tokens[tri[0]]].many}`);
-        if (p.drops) b += btn('free', `${Art.star()}Взять порознь`) + btn('wipe', `${Art.star()}Заменить фишки`);
+        if (tri) b += duo('cull', Art.animal(s.row.tokens[tri[0]]), `Сменить трёх ${X.ANIMALS[s.row.tokens[tri[0]]].many}`, `Сменить 3${heard(' ' + X.ANIMALS[s.row.tokens[tri[0]]].many)}`);
+        if (p.drops) b += duo('free', Art.star(), 'Взять порознь', heard('Взять ') + 'Порознь') + duo('wipe', Art.star(), 'Сменить фишки', `Сменить${heard(' фишки')}`);
         if (spareOpen()) b += spareBtn();
       }
     } else if (draft.step === 'trade') {
       text = 'Отметьте две фишки, которые поменять местами за звезду';
       b = btn('spare', 'Отмена') + btn('tradeGo', 'Поменять', 'main', draft.marks.length !== 2);
     } else if (draft.step === 'wipe') {
-      text = 'Отметьте фишки, которые заменить за звезду';
-      b = btn('reset', 'Отмена') + btn('wipeGo', draft.marks.length ? `Заменить: ${draft.marks.length}` : 'Заменить', 'main', !draft.marks.length);
+      text = 'Отметьте фишки, которые сменить за звезду';
+      b = btn('reset', 'Отмена') + btn('wipeGo', draft.marks.length ? `Сменить: ${draft.marks.length}` : 'Сменить', 'main', !draft.marks.length);
     } else if (draft.step !== 'pick' && (atTable || view !== room.seat)) { // тайл в руке, а смотрим не на свой парк
       text = 'Ход не закончен'; b = btn('home', 'К своему парку', 'main');
     } else if (draft.step === 'place') {
       const rotate = E.tile(source().tiles[draft.tile]).terr.length === 1 ? '' // все стороны одинаковы, поворачивать нечего
         : btn('left', Art.left, 'turn', false, 'Повернуть влево') + btn('right', Art.right, 'turn', false, 'Повернуть вправо');
       const can = lands(), spin = rotate ? 'Поверните тайл, если нужно' : 'Место выбрано, его ещё можно поменять';
-      const hope = can.length ? `Здесь можно поставить веху: ${listed(can.map(t => X.MARK_NAMES[t].toLowerCase()), 'или')}` : spin;
+      const hope = can.length ? `<span class="boon">Здесь ждёт бонус</span>` : spin;
       if (draft.first) { // животное уже на поле, тайл завершает ход
         text = !draft.at ? 'Теперь разместите тайл на свободном месте' : live && !can.length ? `Весь ход: <b>${signed(gain())}</b>` : hope;
         b = btn('toAnimal', 'Назад') + (draft.at ? rotate + (can.length ? btn('laid', 'Разместить', 'main') : btn('go', 'Завершить ход', 'main')) : '');
@@ -1431,8 +1535,8 @@
     } else if (draft.step === 'mark') {
       const can = lands(), m = draft.mark;
       text = m ? `${X.MARK_NAMES[m.t]}, карта «${X.mark(m.t, m.c)[0]}»` + (live ? `: <b>${signed(gain())}</b>` : '')
-        : can.length > 1 ? `${can.length === 2 ? 'Две' : 'Три'} области доросли до вехи, поставить можно одну` : `Область ${X.LAND[can[0]][0]} доросла до вехи`;
-      b = btn('back', 'Назад') + (m ? btn('choose', 'Другая') + btn('go', 'Завершить ход', 'main') : btn('noMark', 'Без вехи') + btn('choose', 'Выбрать карту', 'main'));
+        : can.length > 1 ? `${can.length === 2 ? 'Две' : 'Три'} области доросли до вехи, бонус за одну` : `Область ${X.LAND[can[0]][0]} доросла до вехи`;
+      b = btn('back', 'Назад') + (m ? btn('choose', 'Другой') + btn('go', 'Завершить ход', 'main') : btn('noMark', 'Без бонуса') + btn('choose', Art.mark(can[0]) + 'Взять бонус', 'boon'));
     } else {
       const a = X.ANIMALS[source().tokens[draft.token]], free = spots().length;
       if (draft.first) {
@@ -1446,7 +1550,7 @@
     }
     const steps = s.over || !acting() ? '' : stepBar();
     if (busy) b = b.replaceAll('<button ', '<button disabled ');
-    paint($('action'), `${steps}<p>${text}</p><div class="btns">${b}</div>`);
+    paint($('action'), `${steps}<p>${text}</p><div class="btns" style="--n:${b.split('<button ').length - 1}" data-n="${b.split('<button ').length - 1}">${b}</div>`);
     const going = busy && busy.act && $('action').querySelector(`[data-act="${busy.act}"]`);
     if (going) { work(going, busy.text); painted.delete($('action')); } // вид «в работе» в разметку не входит, следующая отрисовка его сотрёт
   }
@@ -1455,6 +1559,7 @@
     pastBack: () => rewind(past - 1),
     pastNext: () => rewind(past + 1),
     pastEnd: () => { past = null; cam.auto = true; render(); if (keyboard) $('replayBtn').focus(); },
+    field: closeChat,
     results: () => { revealed = true; render(); openSheet('results'); },
     drop: () => openSheet('drop'),
     dropGo: () => { $('sheet').close(); send({ t: 'drop' }); },
@@ -1473,7 +1578,7 @@
     laid: () => { // тайл лёг на место: дальше веха, животное или конец хода
       if (keysPhase()) return send({ t: 'key', i: draft.tile, at: draft.at, rot: draft.rot });
       cam.auto = true;
-      if (lands().length) { draft.step = 'mark'; draft.mark = null; fx.lift = true; return render(); }
+      if (lands().length) { draft.step = 'mark'; draft.mark = null; fx.lift = true; render(); return shout('Веха! Вас ждёт бонус', true); }
       ACTS.toToken();
     },
     toToken: () => { cam.auto = true; draft.step = 'token'; draft.put = null; draft.skip = false; fx.lift = true; render(); },
@@ -1538,6 +1643,7 @@
     if (b.dataset.act) ACTS[b.dataset.act](b);
     else if (b.dataset.sheet) openSheet(b.dataset.sheet);
     else if (b.dataset.say) say(+b.dataset.say);
+    else if (b.dataset.chat) { const to = +b.dataset.chat; if (chatOpen()) closeChat(); else openChat(to >= 0 ? name(to) + ', ' : ''); }
     else if (b.dataset.home !== undefined) goHome();
     else if (b.dataset.seat) nick(+b.dataset.seat);
     else if (b.id === 'soloGo') soloGo();
@@ -1585,7 +1691,8 @@
     $('turn').className = (s.solo ? 'solo' : s.over ? 'over' : mine ? 'mine' : 'other') + ($('turn').classList.contains('nudge') ? ' nudge' : '');
     document.title = s.solo || s.over ? 'Швиль' : mine ? '● Ваш ход! Швиль' : `Ходит ${name(s.turn)}. Швиль`;
     renderBell();
-    $('sayBtn').hidden = !social();
+    renderTalk();
+    if (chatOpen()) renderChat();
     if (atTable) lookedAt = room.laid.length;
     const news = unseen();
     paint($('chips'), (s.n > 1 ? `<button type="button" data-table class="tbl ${atTable ? 'on' : ''}">${Art.table}${news ? `<i class="new" role="img" aria-label="новых ходов: ${news}">${news}</i>` : ''}<b>Весь стол</b></button>` : '') + s.players.map((p, i) => `<button type="button" data-seat="${i}" class="${!atTable && i === view ? 'on' : ''} ${!s.over && !s.solo && i === s.turn ? 'turn' : ''} ${p.out ? 'out' : ''}" ${!s.over && i === s.turn ? 'aria-description="сейчас ходит"' : ''}><b>${p.out ? '' : dot(i)}${esc(name(i))}</b>${counting() ? `<span class="n">${sc.rows[i].total}</span>` : ''}<span class="d" aria-label="${stars(p.drops)}">${Art.star()}${p.drops}</span></button>`).join(''));
@@ -1674,17 +1781,11 @@
   const SHEETS = {
     marks: () => {
       const d = draftBoard(), p = S().players[room.seat];
-      return ['Карта вехи', `<p>Карта останется у вас до конца партии. Веха займёт новый тайл, животное на него уже не встанет.</p>` + lands().map(t =>
+      return ['Выберите бонус', `<p>Карта принесёт очки в конце партии, она только ваша. Взамен на новом тайле встанет веха, животное на него уже не поставить.</p>` + lands().map(t =>
         `<h3>${X.MARK_NAMES[t]}: ${X.TERRAINS[t]}</h3><div class="deck">${S().open[t].map(c => `<button type="button" class="veha" data-veha="${t}-${c}">${vehaHtml(t, c, live ? worth(null, d.board, t, c) : null)}</button>`).join('')}</div>`).join('') +
         (live ? '<p class="note">Число справа: сколько карта даёт прямо сейчас.</p>' : '')];
     },
     cards: () => ['Цели', cardsHtml()],
-    say: () => {
-      const s = S(), mine = myTurn(), away = !s.over && !mine && here(s.turn) === false;
-      return [sayTo < 0 ? 'Фразы' : `Фразы: ${name(sayTo)}`, (s.over ? [X.SAY_GROUPS.at(-1), ...X.SAY_GROUPS.slice(0, -1)] : X.SAY_GROUPS).map(([title, list]) => `<h3>${title}</h3><div class="phrases">${list.filter(fits).map(sayBtn).join('')}</div>`).join('') +
-        (away ? `<p class="note">${esc(name(s.turn))} не в сети. «${X.SAYS[X.HURRY][0]}» придёт уведомлением, если у игрока включён колокольчик.</p>` : '') +
-        `<label class="switch"><span>Показывать фразы соперников</span><input type="checkbox" role="switch" data-says ${store.get('says', true) === false ? '' : 'checked'}></label>`];
-    },
     bell: () => {
       const st = Bell.state(), seatLink = room && room.token ? btn('device', 'Скопировать личную ссылку') : '';
       if (st === 'ios') return ['Уведомления на iPhone', `<p>На iPhone уведомления приходят только в игру с экрана «Домой». Это делается один раз.</p>
@@ -1722,7 +1823,7 @@
   function openSheet(kind, ...rest) {
     pairing = null;
     const [title, html] = SHEETS[kind](...rest), d = $('sheet');
-    $('quick').hidden = true; // адресат остаётся: строку раскрыли в полный список
+    hideQuick(); closeChat();
     d.dataset.kind = kind;
     $('sheetTitle').textContent = title;
     $('sheetBody').innerHTML = html;
@@ -1732,7 +1833,7 @@
     // Пока открыта инструкция для iPhone, в адресе стоит личная ссылка: иконка запомнит именно её.
     if (kind === 'bell' && Bell.state() === 'ios' && room && room.token) setHash(room.code + '-' + room.token);
   }
-  $('sheet').addEventListener('close', () => { sayTo = -1; pairing = null; clearTimeout(pairTimer); if (room && !room.local && location.hash.length > 6) setHash(room.code); });
+  $('sheet').addEventListener('close', () => { pairing = null; clearTimeout(pairTimer); if (room && !room.local && location.hash.length > 6) setHash(room.code); });
   document.addEventListener('toggle', e => {
     const t = e.target.dataset && e.target.dataset.lands;
     if (t !== undefined) openLands[e.target.open ? 'add' : 'delete'](+t);
@@ -1740,6 +1841,7 @@
   window.addEventListener('keydown', e => { if (['Tab', 'Enter', ' '].includes(e.key)) keyboard = true; }, true);
   window.addEventListener('pointerdown', () => { keyboard = false; }, true);
   document.addEventListener('touchstart', () => {}, { passive: true }); // без обработчика касаний Safari на iPhone не показывает нажатие (:active)
+  window.addEventListener('keydown', e => { if (e.key === 'Escape' && chatOpen()) { e.stopImmediatePropagation(); closeChat(); } }, true);
   window.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('quick').hidden) { e.stopImmediatePropagation(); const seat = $('quick').dataset.seat; hideQuick(); $('chips').querySelector(`[data-seat="${seat}"]`).focus(); } }, true);
   window.addEventListener('keydown', e => { if (e.key === 'Escape' && past !== null && !$('sheet').open) ACTS.pastEnd(); });
   $('sheetClose').onclick = () => $('sheet').close();

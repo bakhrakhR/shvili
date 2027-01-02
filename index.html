@@ -19,8 +19,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="stylesheet" href="fonts.css?v=18">
-<link rel="stylesheet" href="style.css?v=18">
+<link rel="stylesheet" href="fonts.css?v=19">
+<link rel="stylesheet" href="style.css?v=19">
 </head>
 <body data-screen="home">
 <script>/* пришли по ссылке: сразу экран загрузки, а не чужая главная */ if (/^#[A-Za-z0-9]{5}(-|$)/.test(location.hash)) document.body.dataset.screen = 'wait';</script>
@@ -126,26 +126,34 @@
     <div id="call" aria-hidden="true">Ваш ход</div>
   </div>
   <button type="button" id="sideBtn" aria-controls="side"></button>
-  <div id="turn"><p id="status" aria-live="polite"></p><button type="button" id="sayBtn" data-sheet="say" aria-label="Фразы" title="Фразы" hidden></button></div>
+  <div id="turn"><p id="status" aria-live="polite"></p><button type="button" id="sayBtn" data-chat="-1" title="Чат" hidden></button></div>
   <div id="market" aria-label="Общий ряд"></div>
   <div id="action"></div>
   <aside id="side" aria-label="Цели"></aside>
 </section>
 
 <dialog id="sheet" aria-labelledby="sheetTitle"><header><h2 id="sheetTitle" tabindex="-1"></h2><button type="button" id="sheetClose" aria-label="Закрыть"></button></header><div id="sheetBody"></div><p id="heardIn" class="vh" aria-live="polite"></p></dialog>
+<section id="chat" popover="manual" role="dialog" aria-labelledby="chatTitle">
+  <header><h2 id="chatTitle">Чат</h2><label class="switch"><span>Поверх поля</span><input type="checkbox" role="switch" data-says aria-label="Показывать новые сообщения поверх поля"></label><button type="button" id="chatClose" aria-label="Закрыть чат"></button></header>
+  <button type="button" id="chatTurn" hidden></button>
+  <div id="chatList" role="log" tabindex="0" aria-label="Сообщения"></div>
+  <p id="chatAway" class="note"></p>
+  <div id="chatQuick" role="group" aria-label="Готовые фразы"></div>
+  <form id="chatForm"><input id="chatText" maxlength="300" autocomplete="off" enterkeyhint="send" placeholder="Сообщение" aria-label="Сообщение"><button class="main" aria-label="Отправить"></button></form>
+</section>
 <div id="says" popover="manual" aria-hidden="true"></div><p id="heard" class="vh" aria-live="polite"></p>
 <div id="toast" popover="manual"></div>
 <button id="fresh" type="button" hidden>Вышла новая версия. Обновить</button>
 
 <script>if (!window.CSS || !CSS.supports('color', 'light-dark(#000,#fff)')) document.body.insertAdjacentHTML('afterbegin', '<p style="margin:0;padding:14px 20px;background:#7c1f2c;color:#fff;font:18px/1.4 sans-serif">Браузер слишком старый, игра будет выглядеть неправильно. Нужны Safari 17.5, Chrome 123 или новее.</p>');</script>
 <script src="config.js"></script>
-<script src="engine.js?v=18"></script>
-<script src="art.js?v=18"></script>
-<script src="texts.js?v=18"></script>
-<script src="net.js?v=18"></script>
-<script src="bell.js?v=18"></script>
-<script src="mine.js?v=18"></script>
-<script src="qr.js?v=18"></script>
-<script src="app.js?v=18"></script>
+<script src="engine.js?v=19"></script>
+<script src="art.js?v=19"></script>
+<script src="texts.js?v=19"></script>
+<script src="net.js?v=19"></script>
+<script src="bell.js?v=19"></script>
+<script src="mine.js?v=19"></script>
+<script src="qr.js?v=19"></script>
+<script src="app.js?v=19"></script>
 </body>
 </html>

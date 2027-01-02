@@ -62,7 +62,7 @@ test('уведомление расшифровывается браузером
   const phone = browser('https://web.push.apple.com/abc'), laptop = browser('https://fcm.googleapis.com/fcm/send/xyz');
   db.take = { subs: [phone.sub, laptop.sub] };
   sent.length = 0;
-  assert.deepEqual(await post(turn), [200, { sent: 2 }]);
+  assert.deepEqual(await post(turn), [200, { sent: 2, of: 2 }]);
   assert.deepEqual(db.asked.at(-1), ['push_take', { p_code: 'ABCDE', p_token: 'good', p_seat: 1, p_idx: 7 }]);
   for (const [i, dev] of [phone, laptop].entries()) {
     const m = sent.find(x => x.url === dev.sub.endpoint);
@@ -84,8 +84,20 @@ test('отписавшееся устройство забываем, остал
   const gone = browser('https://updates.push.services.mozilla.com/gone'), fine = browser('https://fcm.googleapis.com/fcm/send/ok');
   status[gone.sub.endpoint] = 410;
   db.take = { subs: [gone.sub, fine.sub] };
-  assert.deepEqual(await post(turn), [200, { sent: 1 }]);
+  assert.deepEqual(await post(turn), [200, { sent: 1, of: 2 }]);
   assert.deepEqual(db.dropped, [gone.sub.endpoint]);
+});
+
+test('поторопить: имя зовущего в заголовке, отказы понятны игре', async () => {
+  const phone = browser('https://fcm.googleapis.com/fcm/send/nudge');
+  db.take = { from: 'Лёва', subs: [phone.sub] };
+  sent.length = 0;
+  assert.deepEqual(await post({ ...turn, nudge: true }), [200, { sent: 1, of: 1 }]);
+  assert.deepEqual(db.asked.at(-1), ['push_take', { p_code: 'ABCDE', p_token: 'good', p_seat: 1, p_idx: 7, p_nudge: true }]);
+  assert.equal(phone.open(Buffer.from(sent[0].body)).title, 'Лёва: «Давай ходи»');
+  for (const skip of ['here', 'soon']) { db.take = { skip }; assert.deepEqual(await post({ ...turn, nudge: true }), [200, { sent: 0, skip }]); }
+  db.take = { from: 'Лёва', subs: [] };
+  assert.deepEqual(await post({ ...turn, nudge: true }), [200, { sent: 0, of: 0 }]);
 });
 
 test('чужой ключ, пустой ответ и посторонние адреса', async () => {
@@ -96,7 +108,7 @@ test('чужой ключ, пустой ответ и посторонние а�
   sent.length = 0;
   for (const url of ['https://evil.test/x', 'https://evil.test/fcm.googleapis.com/', 'https://fcm.googleapis.com.evil.test/x', 'https://fcm.googleapis.com@evil.test/', 'http://fcm.googleapis.com/x']) {
     db.take = { subs: [browser(url).sub] };
-    assert.deepEqual(await post(turn), [200, { sent: 0 }], url);
+    assert.deepEqual(await post(turn), [200, { sent: 0, of: 1 }], url);
   }
   assert.equal(sent.length, 0, 'на посторонний адрес сервер не ходит');
   const pre = await handler(new Request('https://x.test/', { method: 'OPTIONS' }));

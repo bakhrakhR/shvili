@@ -15,6 +15,8 @@
   --here: light-dark(#2e9450, #4fc97c);
   --away: light-dark(#cf3420, #ff6b54);
   --edge: light-dark(#8b9890, #0b1210);
+  --boon: light-dark(#8e2035, #b03049); --boontext: light-dark(#8e2035, #f0a3b0); /* бонус и новое в чате */
+  --ground2: light-dark(#e6eae2, #2b3935); --accent2: light-dark(#d5e6dc, #24483f); /* чужие и свои сообщения */
   --field: light-dark(#7a8780, #72847c); /* рамка поля ввода: контраст не ниже 3 */
   --star: light-dark(#8f5d06, #e6b552); /* звёзды и их число: контраст не ниже 4,5 */
   --stop: light-dark(#a8231c, #ffb4ab); /* то, чего не вернуть */
@@ -104,7 +106,13 @@ button.danger { display: inline-flex; align-items: center; gap: 8px; border: 2px
 .rooms b { display: block; font-weight: 500; font-size: 20px; overflow-wrap: anywhere }
 .rooms span { display: block; margin-top: 3px; color: var(--soft); font-size: 16px; font-weight: 400; overflow-wrap: anywhere }
 .rooms .link { color: var(--soft); font-size: 17px }
-.call { display: inline-block; margin-right: 5px; padding: 2px 10px 3px; border-radius: 12px; background: var(--call); color: var(--oncall); font-style: normal; font-weight: 700 }
+.call, .wait { display: inline-block; margin: 6px 0 3px; padding: 4px 14px 5px; border-radius: 16px; background: var(--call); color: var(--oncall); font: 700 18px/1.25 "Alegreya Sans", sans-serif }
+.wait { padding-inline: 12px; border: 1px solid var(--line); background: none; color: var(--ink); font-weight: 500; overflow-wrap: anywhere }
+#recent .mine .open > span { color: color-mix(in srgb, var(--soft) 75%, var(--ink)) }
+#recent .whose { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; margin: 0 }
+/* моя очередь: вся строка в цвете хода, её видно раньше, чем прочитано имя */
+.rooms .mine { margin-inline: -12px; padding-inline: 12px 12px; border-left: 6px solid var(--call); border-radius: 4px; background: color-mix(in srgb, var(--call) 16%, transparent) }
+.rooms .mine .link { color: inherit }
 .error { color: light-dark(#a3231a, #ff9a86); font-size: 17px; line-height: 1.3 }
 .error:empty { display: none }
 .error { animation: enter .2s var(--ease) }
@@ -200,9 +208,13 @@ summary .ico { width: 34px; height: 37px }
 #turn:has(#sayBtn:not([hidden])) #status { padding-inline: 54px }
 #sayBtn { position: absolute; right: 6px; top: 50%; translate: 0 -50%; width: 44px; height: 44px; min-height: 0; padding: 0; border: 0; display: grid; place-items: center; color: inherit }
 #sayBtn .ui { width: 25px; height: 25px }
-#sayBtn span { display: none }
+#sayBtn > * { pointer-events: none }
+#sayBtn .w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) } /* на узком экране слово только слышно */
+#sayBtn .new b { font: inherit }
+#sayBtn .new { position: absolute; top: 1px; right: 0; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--boon); color: #fff; font: 700 14px/20px "Alegreya Sans", sans-serif; text-align: center }
 #call { position: absolute; inset: 0; margin: auto; width: max-content; height: max-content; padding: 12px 34px 16px; border-radius: 18px; background: var(--call); color: var(--oncall); font: 500 clamp(38px, 11vw, 60px)/1.1 var(--serif); box-shadow: 0 10px 34px #0005; pointer-events: none; visibility: hidden }
 #call.on { visibility: visible; animation: call 2s var(--ease) both }
+#call.boon { background: var(--boon); color: #fff; font-size: clamp(26px, 7.4vw, 42px); max-width: calc(100% - 24px); text-align: center; text-wrap: balance }
 #sideBtn { display: none }
 #chips { grid-area: chips; display: flex; gap: 2px; padding: 0 10px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto }
 #chips button { flex: 1 1 0; min-width: 70px; min-height: 48px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 8px; padding: 3px 5px 5px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--soft); font-size: 16px }
@@ -270,10 +282,10 @@ circle.last { stroke-width: 4 }
 .rewind .zoom { bottom: 84px }
 /* готовые фразы: под именем того, кто сказал */
 #says { position: fixed; inset: 0 0 auto; width: 100%; height: 0; margin: 0; padding: 0; border: 0; overflow: visible; background: none; pointer-events: none }
-#says p { position: absolute; max-width: calc(100vw - 16px); padding: 7px 14px 8px; border-radius: 14px; background: var(--ink); color: var(--panel); font-size: 18px; font-weight: 500; line-height: 1.25; box-shadow: 0 4px 16px #0004; animation: say .3s var(--ease), fade .4s 9.6s reverse forwards }
+#says p { position: absolute; width: max-content; max-width: min(100vw - 16px, 380px); overflow-wrap: anywhere; padding: 7px 14px 8px; border-radius: 14px; background: var(--ink); color: var(--panel); font-size: 18px; font-weight: 500; line-height: 1.25; box-shadow: 0 4px 16px #0004; animation: say .3s var(--ease), fade .4s 9.6s reverse forwards }
 #says p::before { content: ""; position: absolute; top: -6px; left: var(--tail); width: 14px; height: 14px; margin-left: -7px; background: inherit; border-radius: 3px 0 0; transform: rotate(45deg) }
 #says .over::before { display: none }
-#says b { font-size: 34px; line-height: 38px; font-weight: 400; vertical-align: -5px }
+#says .smile bdi { font-size: 34px; line-height: 38px; font-weight: 400; vertical-align: -5px }
 /* строка фраз под именем, на которое нажали */
 #quick { position: absolute; z-index: 3; top: 9px; max-width: min(100% - 16px, 620px); display: grid; grid-template-columns: minmax(0, 1fr) 46px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); box-shadow: 0 4px 16px #0003; animation: say .22s var(--ease) }
 #quick::before { content: ""; position: absolute; top: -7px; left: var(--tail); width: 12px; height: 12px; margin-left: -6px; border: solid var(--line); border-width: 1px 0 0 1px; background: var(--panel); transform: rotate(45deg) }
@@ -282,8 +294,34 @@ circle.last { stroke-width: 4 }
 #quick > button { display: grid; place-items: center; padding: 0; border-left: 1px solid var(--line); border-radius: 0 14px 14px 0; color: var(--soft) }
 .emo { font-size: 26px; line-height: 1 }
 #quick .emo { width: 46px; padding: 0 }
-.phrases { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px }
-.phrases .emo { width: 50px; padding: 0 }
+/* чат: на телефоне закрывает ряд и кнопки, поле остаётся видно; на компьютере стоит справа внизу */
+#chat { position: fixed; inset: auto 0 var(--kb, 0px); width: 100%; max-width: none; height: min(62dvh, 480px, var(--room, 100dvh) - 8px); margin: 0; padding: 0; border: 0; border-top: 1px solid var(--line); border-radius: 18px 18px 0 0; background: var(--panel); color: var(--ink); box-shadow: 0 -8px 30px #0004 }
+#chat:popover-open { display: flex; flex-direction: column; animation: enter .2s var(--ease) }
+#chat header { display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 18px; border-bottom: 1px solid var(--line) }
+#chat h2 { flex: 1; font: 500 24px/1.2 var(--serif) }
+#chat .switch { padding: 0; border: 0; gap: 8px; font-size: 16px; color: var(--soft) }
+#chatClose { width: 44px; min-height: 44px; padding: 0; border: 0; display: grid; place-items: center }
+#chatTurn { flex: none; border: 0; border-radius: 0; font-size: 19px; font-weight: 700 }
+#chatTurn:not(.main) { background: var(--call); color: var(--oncall) }
+@media (max-width: 999px) and (min-height: 521px) { body:has(#chat:popover-open) #call { bottom: auto; top: 40px } } /* надпись видна над чатом */
+#chatList { flex: 1; min-height: 0; padding: 10px 14px 6px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 4px }
+#chatList .msg { display: grid; justify-items: start; max-width: 86%; align-self: flex-start }
+#chatList .own { align-self: flex-end; justify-items: end }
+#chatList .head { margin-top: 6px }
+#chatList b { margin: 0 0 1px 12px; color: var(--soft); font-size: 15px; font-weight: 500 }
+#chatList .msg p { padding: 6px 12px 7px; border-radius: 14px; background: var(--ground2); font-size: 18px; line-height: 1.3; overflow-wrap: anywhere }
+#chatList .own p { background: var(--accent2) }
+#chatList time { margin-left: 8px; color: color-mix(in srgb, var(--soft) 75%, var(--ink)); font-size: 14px; white-space: nowrap }
+#chatList .smile bdi { font-size: 32px; line-height: 1.15; vertical-align: -4px }
+#chatList .about { align-self: center; max-width: 34em; padding-bottom: 6px; color: var(--soft); font-size: 15px; line-height: 1.35; text-align: center }
+#chatList .link { color: var(--stop); font-size: 16px }
+#chatAway { padding: 0 16px 6px }
+#chatAway:empty { display: none }
+#chatQuick { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 4px 12px 8px }
+#chatQuick button { flex: none; min-height: 44px; padding: 0 12px; border-color: var(--line); border-radius: 22px; white-space: nowrap }
+#chatQuick .emo { padding: 0 9px }
+#chatForm { display: grid; grid-template-columns: minmax(0, 1fr) 52px; gap: 8px; padding: 0 12px max(12px, env(safe-area-inset-bottom, 0px)) }
+#chatForm button { padding: 0; display: grid; place-items: center }
 /* солнце и луна: светлая и тёмная гамма */
 .gamma { position: relative; flex: none; display: inline-grid; place-items: center; width: 58px; height: 44px; color: var(--soft); cursor: pointer }
 .gamma input:not([type=radio]) { appearance: none; position: relative; width: 54px; height: 30px; min-height: 0; margin: 0; padding: 0; border: 1px solid light-dark(#b9c2ba, #4a5a53); border-radius: 15px; background: light-dark(#e3e8df, #131c1a); cursor: pointer }
@@ -401,7 +439,15 @@ circle.last { stroke-width: 4 }
 #action p { font-size: 18px; line-height: 1.25 }
 #action b { font-weight: 700 }
 #action .btns { justify-content: center; min-height: 46px }
-#action button { display: inline-flex; align-items: center; gap: 7px; padding-inline: 15px }
+#action button { position: relative; display: inline-flex; align-items: center; gap: 7px; padding-inline: 15px }
+/* короткие подписи для телефона включает раскладка ниже */
+#action .s { display: none }
+/* бонус за веху: единственная бордовая кнопка в игре, крупнее остальных */
+#action button.boon { flex: 1 1 auto; max-width: 320px; min-height: 54px; justify-content: center; gap: 9px; border: 0; background: var(--boon); color: #fff; font-size: 21px; font-weight: 700; animation: boon .7s ease-in-out 4 alternate }
+#action .boon .ico { width: 34px; height: 37px }
+#action span.boon { color: var(--boontext); font-weight: 700 }
+.steps .boon { color: var(--boontext); border-color: var(--boontext) }
+.steps .boon.done { border-color: light-dark(#8fa79e, #6f877e); color: var(--soft) }
 #action .turn { width: 50px; justify-content: center; padding: 0 }
 #action .ico { width: 17px; height: 17px; color: var(--star) }
 
@@ -464,6 +510,7 @@ td small { color: var(--soft); font-size: 15px }
 @keyframes say { from { opacity: 0; transform: translateY(-8px) scale(.9) } }
 @keyframes taken { to { opacity: 0; transform: translateY(-34px) } }
 @keyframes spin { to { transform: rotate(360deg) } }
+@keyframes boon { from { box-shadow: 0 0 0 0 var(--boon) } to { box-shadow: 0 0 0 7px color-mix(in srgb, var(--boon) 30%, transparent) } }
 @keyframes breathe { 50% { opacity: .45 } }
 @keyframes enter { from { opacity: 0; transform: translateY(6px) } }
 @keyframes fade { from { opacity: 0 } }
@@ -490,7 +537,23 @@ td small { color: var(--soft); font-size: 15px }
 
 @media (min-width: 620px) { .opts { grid-template-columns: repeat(4, 1fr) }
   #sheet[data-kind=results] .btns { position: sticky; bottom: -28px; margin: 0 -20px -28px; padding: 14px 20px 20px; border-top: 1px solid var(--line); background: var(--panel) } } /* таблица с дополнением выше экрана ноутбука, а кнопки видны сразу */
-@media (max-width: 380px) { #codeBox .btns > * { padding-inline: 12px } #action button { padding-inline: 9px; gap: 5px; font-size: 17px } #action .turn { width: 46px; padding: 0 } .aim { font-size: 15px; line-height: 1.25 } #replay p { font-size: 15px } }
+@media (max-width: 699px) { /* телефон: кнопки под рядом всегда в одну строку, остальное поджато, поле выше */
+  #action { min-height: 118px; padding: 2px 10px max(8px, env(safe-area-inset-bottom, 0px)); gap: 4px }
+  .steps li { padding-top: 3px; font-size: 16px }
+  #action p { font-size: 17px }
+  #action .btns { flex-wrap: nowrap; width: 100%; gap: 6px; min-height: 44px }
+  #action button { flex: 0 1 auto; min-width: 0; min-height: 44px; padding-inline: 12px; gap: 6px; font-size: 17px; white-space: nowrap }
+  #action .btns:is([data-n="3"], [data-n="4"]) .l { display: none }
+  #action .btns:is([data-n="3"], [data-n="4"]) .s { display: inline }
+  #action .btns[data-n="4"] button { padding-inline: 8px; gap: 4px; font-size: 16px }
+  #action .btns .duo .ico[viewBox^="-34"] { width: 24px; height: 26px }
+}
+@media (max-width: 380px) { #action .btns[data-n="4"] { gap: 4px } #action .btns[data-n="4"] button { padding-inline: 5px; gap: 3px; font-size: 15.5px }
+  #codeBox .btns > * { padding-inline: 12px } #action button { padding-inline: 9px; gap: 5px; font-size: 17px } #action .turn { width: 46px; padding: 0 } .aim { font-size: 15px; line-height: 1.25 } #replay p { font-size: 15px } }
+@media (max-width: 359px) { #action .btns[data-n="3"]:not(:has(.boon)) button { padding-inline: 6px; gap: 4px }
+  #action .btns[data-n="2"] .l { display: none } #action .btns[data-n="2"] .s { display: inline }
+  #action .btns[data-n="4"] { gap: 4px; width: calc(100% + 12px) } #action .btns[data-n="4"] button { padding-inline: 4px; gap: 3px; font-size: 15px } #action .btns[data-n="4"] .duo .ico { width: 14px; height: 14px } #action .btns[data-n="4"] .duo .ico[viewBox^="-34"] { width: 18px; height: 20px }
+  #action .btns:has(.boon) { gap: 5px } #action .btns:has(.boon) button { padding-inline: 8px } #action button.boon { gap: 5px; font-size: 19px } #action .boon .ico { width: 26px; height: 28px } }
 @media (min-width: 1000px) {
   [data-screen=game] #game { grid-template: "top top" auto "chips side" auto "stage side" minmax(0, 1fr) "turn side" auto "market side" auto "action side" auto / minmax(0, 1fr) 384px }
   [data-screen=game] #game[data-side=off] { grid-template-columns: minmax(0, 1fr) 0 }
@@ -504,7 +567,10 @@ td small { color: var(--soft); font-size: 15px }
   #status .whose { font-size: 22px }
   #turn.mine .whose { font-size: 31px }
   #sayBtn { width: auto; padding: 0 12px; grid-auto-flow: column; gap: 7px; font-size: 17px }
-  #sayBtn span { display: inline }
+  #sayBtn .new { position: static }
+  #chatTurn { display: none }
+  #chat { inset: auto 16px 16px auto; width: 380px; height: min(560px, 100dvh - 90px); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 10px 40px #0005 }
+  #sayBtn .w { position: static; width: auto; height: auto; clip-path: none }
   #turn:has(#sayBtn:not([hidden])) #status { padding-inline: 112px }
   .cardsBtn { display: none }
   #chips { padding: 0 20px }
@@ -533,6 +599,14 @@ td small { color: var(--soft); font-size: 15px }
   .steps li { font-size: 16px }
 }
 @media (max-width: 999px) and (max-height: 520px) { /* телефон боком */
+  #chat { inset: 0 0 var(--kb, 0px) auto; width: 320px; height: auto; border: 0; border-left: 1px solid var(--line); border-radius: 0 }
+  #chat header { padding-block: 0 }
+  #chat:has(#chatText:focus) :is(#chatQuick, #chatTurn) { display: none } /* с клавиатурой остаётся пара строк: пусть их займут сообщения */
+  #call.boon { font-size: 30px }
+  #action .btns:has(.boon) { flex-wrap: nowrap; width: 100%; gap: 5px }
+  #action .btns:has(.boon) button { white-space: nowrap }
+  #action button.boon { min-height: 50px; gap: 5px; font-size: 19px }
+  #action .boon .ico { width: 26px; height: 28px }
   .pair .f { width: 40px; height: 40px; left: calc(50% - 20px) }
   .pair .f .ico { width: 40px; height: 43px }
   .pair .f.f.alone { transform: translateY(-26px) scale(1.4) }
@@ -551,7 +625,7 @@ td small { color: var(--soft); font-size: 15px }
   #turn, #market, #action { border-right: 1px solid var(--line) }
   #turn { display: grid; align-items: center; border-top: 0; border-bottom: 1px solid var(--line) }
   #turn.mine .whose { font-size: 27px }
-  #sayBtn { width: 44px; padding: 0 } #sayBtn span { display: none }
+  #sayBtn { width: 44px; padding: 0 } #sayBtn .w { position: absolute; width: 1px; height: 1px; clip-path: inset(50%) } #sayBtn .new { position: absolute }
   #turn:has(#sayBtn:not([hidden])) #status { padding-inline: 50px }
   #market { padding-top: 16px; gap: 4px 10px }
   #action { align-content: start; min-height: 0; overflow-y: auto }

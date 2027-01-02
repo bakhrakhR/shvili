@@ -30,12 +30,14 @@
   }
 
   // Кто в сети и уведомления появились позже. Пока в базе прежний supabase.sql, играем без них.
-  let old = false;
-  async function get(code, since, token) {
-    if (!old) try { return await rpc('get', { p_code: code, p_since: since, p_token: token || null }); } catch (e) { if (e.code !== 'setup') throw e; }
-    const data = await rpc('get', { p_code: code, p_since: since });
-    old = true;
-    return data;
+  let old = 0; // 1: в базе ещё нет чата, 2: нет и того, кто за столом
+  async function get(code, since, token, chat) {
+    for (;;) {
+      const as = old, body = { p_code: code, p_since: since };
+      if (as < 2) body.p_token = token || null;
+      if (as < 1) body.p_chat = chat || 0;
+      try { return await rpc('get', body); } catch (e) { if (e.code !== 'setup' || as === 2) throw e; old = Math.max(old, as + 1); }
+    }
   }
   // Вдогонку, без ответа: страница при этом может уже закрываться.
   const shoot = (to, body) => { fetch(to, { method: 'POST', headers, body: JSON.stringify(body), keepalive: true }).catch(() => {}); };
@@ -46,14 +48,14 @@
     create: name => rpc('create', { p_name: name }),
     join: (code, name) => rpc('join', { p_code: code, p_name: name }),
     get, // с token сервер отмечает, что игрок здесь
-    away: (code, token) => { if (!old) shoot(`${url}/rest/v1/rpc/shvil_get`, { p_code: code, p_since: 1e6, p_token: token, p_here: false }); },
+    away: (code, token) => { if (old < 2) shoot(`${url}/rest/v1/rpc/shvil_get`, { p_code: code, p_since: 1e6, p_token: token, p_here: false }); },
     seat: (code, token) => rpc('seat', { p_code: code, p_token: token }),
     close: (code, token) => rpc('close', { p_code: code, p_token: token }),
     act: (code, token, idx, action) => rpc('act', { p_code: code, p_token: token, p_idx: idx, p_action: action }),
     bell: (code, token, sub, on) => rpc('bell', { p_code: code, p_token: token, p_sub: sub, p_on: on }),
     pushKey: async () => { const res = await fetch(pushUrl, { headers: { apikey }, signal: AbortSignal.timeout(12000) }); if (!res.ok) throw new Error('push'); return (await res.json()).key; },
     pick: (code, token, idx, tile, chip) => rpc('pick', { p_code: code, p_token: token, p_idx: idx, p_tile: tile, p_chip: chip }), // какую пару держу: подсветят остальным
-    say: (code, token, say) => rpc('say', { p_code: code, p_token: token, p_say: say }),
+    chat: (code, token, text, key) => rpc('chat_send', { p_code: code, p_token: token, p_text: text, p_key: key }), // key: повтор того же сообщения сервер узнает
     me: { // связанные устройства; ключ устройства знает только оно само
       pair: (key, label) => rpc('me_pair', { p_key: key, p_label: label }),
       peek: (code, key) => rpc('me_peek', { p_code: code, p_key: key }),

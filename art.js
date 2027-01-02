@@ -106,8 +106,8 @@
     `<path d="M-10 28L-6.500 0Q0 -9 6.500 0L10 28Z"/>${[45, 135, 225, 315].map(blade).join('')}<circle class="h" cy="-4" r="2.600"/><path class="h" d="M-3 28V21.500A3 3 0 0 1 3 21.500V28Z"/>`,
   ];
 
-  // Звезда с мягкими лучами: бонусный жетон.
-  const STAR = `<path stroke-linejoin="round" d="M${range(0, 9, 1).map(i => { const a = (i * 36 - 90) * Math.PI / 180, r = i % 2 ? 5.2 : 11; return `${f(Math.cos(a) * r)} ${f(Math.sin(a) * r + .8)}`; }).join('L')}Z"/>`;
+  // Шестиконечная звезда: бонусный жетон.
+  const STAR = `<path stroke-linejoin="round" d="M${range(0, 11, 1).map(i => { const a = (i * 30 - 90) * Math.PI / 180, r = i % 2 ? 6.35 : 11; return `${f(Math.cos(a) * r)} ${f(Math.sin(a) * r)}`; }).join('L')}Z"/>`;
   const defs = `
     <clipPath id="hexclip"><path d="${HEX}"/></clipPath>
     ${[2, 3, 4].flatMap(n => range(0, 5, 1).map(r => `<clipPath id="part${n}${r}"><polygon points="${part(r, n)}"/></clipPath>`)).join('')}
@@ -196,6 +196,7 @@
     bell: ico('M12 4a5 5 0 0 0-5 5v4l-2 3h14l-2-3V9a5 5 0 0 0-5-5zM10 19a2 2 0 0 0 4 0'), bellOff: ico('M8 6.200A5 5 0 0 1 17 9v4M7 10v3l-2 3h11M10 19a2 2 0 0 0 4 0M4 4l16 16'),
     past: ico('M4 12a8 8 0 1 0 2.600-5.900M4 4.500v4.300h4.300M12 8v4.300l3 1.800'), say: ico('M5 5h14a1.500 1.500 0 0 1 1.500 1.500v8A1.500 1.500 0 0 1 19 16h-7l-4.500 4v-4H5a1.500 1.500 0 0 1-1.500-1.500v-8A1.500 1.500 0 0 1 5 5zM8 9h8M8 12h5'), cross: ico('M6 6l12 12M18 6L6 18'), check: ico('M5 12.500l4.500 4.500L19 7'),
     bin: ico('M4.500 7h15M9.500 7V4.500h5V7M6.500 7l.9 12.500h9.200L17.500 7M10.300 10.500v5.500M13.700 10.500v5.500'),
+    send: ico('M4.500 12h14M12.500 5.500L19 12l-6.500 6.500'),
     spin: '<svg class="spin" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M14 8a6 6 0 0 0-6-6"/></svg>',
     ahead: ico('M9 5l7 7-7 7'), back: ico('M15 5l-7 7 7 7'),
     sun: ico('M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8M12 3v1.800M12 19.200V21M3 12h1.800M19.200 12H21M5.600 5.600l1.300 1.300M17.100 17.100l1.300 1.300M5.600 18.400l1.300-1.300M17.100 6.900l1.300-1.300'),

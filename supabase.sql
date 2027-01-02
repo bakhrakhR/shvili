@@ -60,6 +60,20 @@ alter table public.shvil_players add column if not exists say int;
 alter table public.shvil_players add column if not exists said timestamptz;
 alter table public.shvil_rooms add column if not exists nudged timestamptz; -- когда последний раз торопили уведомлением
 
+-- Чат за столом. Переписка не хранится: сообщение живёт сутки, в комнате не больше сорока последних.
+create table if not exists public.shvil_chat (
+  id   bigint generated always as identity primary key,
+  code text not null references public.shvil_rooms on delete cascade,
+  seat int  not null,
+  body text not null,
+  key  text,
+  at   timestamptz not null default clock_timestamp()
+);
+create index if not exists shvil_chat_room on public.shvil_chat (code, id);
+create index if not exists shvil_chat_at on public.shvil_chat (at);
+alter table public.shvil_chat enable row level security;
+revoke all on public.shvil_chat from anon, authenticated;
+
 -- Связанные устройства одного человека: общий список партий, соло и имя.
 -- У каждого устройства свой секретный ключ, в базе лежит только его отпечаток.
 create table if not exists public.shvil_me (
@@ -170,7 +184,8 @@ end $$;
 -- p_token отмечает, что игрок здесь. p_here = false: он ушёл со страницы.
 -- seen: сколько секунд назад каждый был на странице. push: открытый ключ уведомлений, если они настроены.
 drop function if exists public.shvil_get(text, int);
-create or replace function public.shvil_get(p_code text, p_since int, p_token text default null, p_here boolean default true) returns jsonb
+drop function if exists public.shvil_get(text, int, text, boolean);
+create or replace function public.shvil_get(p_code text, p_since int, p_token text default null, p_here boolean default true, p_chat bigint default 0) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 begin
   if p_token is not null then -- не чаще раза в пять секунд, чтобы не писать в базу впустую
@@ -187,6 +202,10 @@ begin
       from public.shvil_players p where p.code = r.code and p.said > now() - interval '90 seconds'),
     'picks', (select coalesce(jsonb_agg(p.pick || jsonb_build_object('seat', p.seat)), '[]') -- выбор действует, пока никто не сходил
       from public.shvil_players p where p.code = r.code and (p.pick ->> 'idx')::int = (select count(*) from public.shvil_events e where e.code = r.code)),
+    -- чат только тем, кто за столом; p_chat: последнее сообщение, которое у страницы уже есть
+    'chat', case when exists (select 1 from public.shvil_players p where p.code = r.code and p.token = p_token) then (
+      select coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'seat', c.seat, 'text', c.body, 'at', floor(extract(epoch from c.at) * 1000)) order by c.id), '[]')
+        from public.shvil_chat c where c.code = r.code and c.id > coalesce(p_chat, 0) and c.at > now() - interval '1 day') end,
     'events', (select coalesce(jsonb_agg(jsonb_build_object(
         'idx', e.idx, 'seat', e.seat, 'action', e.action, 'seed', e.seed,
         'at', floor(extract(epoch from e.at) * 1000)) order by e.idx), '[]')
@@ -240,6 +259,24 @@ begin
   update public.shvil_players set seen = now(), say = p_say, said = clock_timestamp()
     where code = p_code and seat = s and (said is null or said < clock_timestamp() - interval '3 seconds');
   return found;
+end $$;
+
+-- Сообщение в чат. Не больше шести за десять секунд от одного игрока. Старое тут же и убираем.
+-- p_key придумывает страница: если ответ потерялся и то же сообщение пришло снова, второго не появится.
+create or replace function public.shvil_chat_send(p_code text, p_token text, p_text text, p_key text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare s int := public.shvil_seat(p_code, p_token); t text := btrim(regexp_replace(coalesce(p_text, ''), '[[:cntrl:][:space:]]+', ' ', 'g')); m public.shvil_chat;
+begin
+  if t = '' or length(t) > 300 or coalesce(p_key, '') !~ '^[0-9a-f-]{8,40}$' then raise exception 'action'; end if;
+  perform 1 from public.shvil_rooms where code = p_code for update;
+  select * into m from public.shvil_chat where code = p_code and seat = s and key = p_key;
+  if found then return jsonb_build_object('id', m.id, 'at', floor(extract(epoch from m.at) * 1000)); end if;
+  if (select count(*) from public.shvil_chat where code = p_code and seat = s and at > clock_timestamp() - interval '10 seconds') >= 6 then raise exception 'soon'; end if;
+  insert into public.shvil_chat (code, seat, body, key) values (p_code, s, t, p_key) returning * into m;
+  delete from public.shvil_chat where at < now() - interval '1 day'
+    or (code = p_code and id <= (select c.id from public.shvil_chat c where c.code = p_code order by c.id desc offset 40 limit 1));
+  update public.shvil_players set seen = now() where code = p_code and seat = s;
+  return jsonb_build_object('id', m.id, 'at', floor(extract(epoch from m.at) * 1000));
 end $$;
 
 create or replace function public.shvil_close(p_code text, p_token text) returns boolean
@@ -441,7 +478,7 @@ $$ delete from public.shvil_push where endpoint = p_endpoint $$;
 
 -- Права: снаружи доступны только функции из второго списка. shvil_seat отвечает только на верный секретный ключ.
 revoke execute on function public.shvil_secret(), public.shvil_name(text), public.shvil_seat(text, text),
-  public.shvil_create(text), public.shvil_join(text, text), public.shvil_get(text, int, text, boolean),
+  public.shvil_create(text), public.shvil_join(text, text), public.shvil_get(text, int, text, boolean, bigint), public.shvil_chat_send(text, text, text, text),
   public.shvil_act(text, text, int, jsonb), public.shvil_close(text, text), public.shvil_bell(text, text, jsonb, boolean),
   public.shvil_pick(text, text, int, int, int), public.shvil_say(text, text, int),
   public.shvil_print(text), public.shvil_me_pair(text, text), public.shvil_me_peek(text, text), public.shvil_me_join(text, text, text),
@@ -449,7 +486,7 @@ revoke execute on function public.shvil_secret(), public.shvil_name(text), publi
   public.shvil_push_keys(text, jsonb), public.shvil_push_take(text, text, int, int, boolean), public.shvil_push_drop(text)
   from public, anon, authenticated;
 grant execute on function public.shvil_create(text), public.shvil_join(text, text),
-  public.shvil_get(text, int, text, boolean), public.shvil_act(text, text, int, jsonb),
+  public.shvil_get(text, int, text, boolean, bigint), public.shvil_chat_send(text, text, text, text), public.shvil_act(text, text, int, jsonb),
   public.shvil_seat(text, text), public.shvil_close(text, text), public.shvil_bell(text, text, jsonb, boolean),
   public.shvil_pick(text, text, int, int, int), public.shvil_say(text, text, int),
   public.shvil_me_pair(text, text), public.shvil_me_peek(text, text), public.shvil_me_join(text, text, text),
